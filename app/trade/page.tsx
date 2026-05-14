@@ -129,7 +129,11 @@ export default function TradePage() {
   const { data: openPositionsData, isLoading: openPositionsLoading, error: openPositionsError, refetch: refetchOpenPositions } = useOpenPositions(token);
   const { data: userStats, isLoading: statsLoading, refetch: refetchStats } = useUserStats(token);
 
-  useEffect(() => { void fetchAllBalances(); }, []);
+  useEffect(() => {
+    if (!user || !user.isOnboarded) return;
+    void fetchAllBalances();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.isOnboarded]);
 
   useEffect(() => {
     const asset = searchParams.get("asset")?.trim().toUpperCase();
@@ -155,6 +159,7 @@ export default function TradePage() {
   }, [searchParams]);
 
   useEffect(() => {
+    if (!user) return;
     const load = async () => {
       try {
         const res = await apiCall("/api/onboarding/strategy", { method: "GET", logout });
@@ -185,9 +190,10 @@ export default function TradePage() {
       } catch { /* use defaults */ }
     };
     void load();
-  }, [logout]);
+  }, [user, logout]);
 
   useEffect(() => {
+    if (!user) return;
     const loadPortfolioStatus = async () => {
       try {
         const res = await apiCall("/api/portfolio/report", { method: "GET", logout });
@@ -205,7 +211,7 @@ export default function TradePage() {
       }
     };
     void loadPortfolioStatus();
-  }, [logout]);
+  }, [user, logout]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
@@ -244,6 +250,9 @@ export default function TradePage() {
       } else {
         setHeaderBalance(null);
       }
+    } catch {
+      setBalances([]);
+      setHeaderBalance(null);
     } finally { setBalanceLoading(false); }
   };
 
@@ -316,6 +325,7 @@ export default function TradePage() {
   }, []);
 
   useEffect(() => {
+    if (!user || !user.isOnboarded) return;
     let intervalId: number | null = null;
     const refresh = async () => {
       setPositionsRefreshing(true);
@@ -330,7 +340,7 @@ export default function TradePage() {
     start();
     document.addEventListener("visibilitychange", onVisibility);
     return () => { document.removeEventListener("visibilitychange", onVisibility); stop(); };
-  }, [refetchOpenPositions]);
+  }, [user?.id, user?.isOnboarded, refetchOpenPositions]);
 
   const updateStrategy = <K extends keyof StrategyState>(key: K, value: StrategyState[K]) =>
     setStrategy((prev) => ({ ...prev, [key]: value }));
