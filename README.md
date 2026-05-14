@@ -31,7 +31,7 @@ Multiple users can sign up and run their own bot. Each user has their own Binanc
 
 1. Clone the repo.
    ```bash
-   git clone <your-fork-url> && cd Ai-Trade-Bot
+   git clone https://github.com/lucanali/AI-Trade-Bot.git && cd Ai-Trade-Bot
    ```
 2. Install dependencies.
    ```bash
