@@ -13,20 +13,20 @@ export function Footer() {
           <p className="landing-footer-copy">
             AI-powered crypto trade recommendations with human approval before execution.
           </p>
-          <div className="landing-footer-social">
-            <a href="https://twitter.com" target="_blank" rel="noreferrer">
+          <div className="landing-footer-social" aria-hidden="true">
+            <span className="landing-footer-social-icon">
               <Globe size={16} />
-            </a>
-            <a href="https://github.com" target="_blank" rel="noreferrer">
+            </span>
+            <span className="landing-footer-social-icon">
               <Landmark size={16} />
-            </a>
+            </span>
           </div>
         </div>
         <div>
           <h4>Product</h4>
           <Link href="/trade">Dashboard</Link>
           <Link href="#features">Features</Link>
-          <Link href="#pricing">Pricing</Link>
+          <Link href="#faq">FAQ</Link>
           <Link href="#">Changelog</Link>
         </div>
         <div>

@@ -1,11 +1,17 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
   LogOut,
   PieChart,
   SlidersHorizontal,
+  Star,
+  X,
   Zap,
 } from "lucide-react";
 import { ProtectedRoute } from "../../components/auth/ProtectedRoute";
@@ -21,7 +27,7 @@ import { MarketPulseSidebar } from "../../components/trade/MarketPulseSidebar";
 import { PreferencesPanel } from "../../components/trade/PreferencesPanel";
 import { TradeHistory } from "../../components/trade/TradeHistory";
 import type { BalanceData, BalanceItem, PulseItem, SellApiResponse, StrategyState, TradeRecord } from "../../components/trade/types";
-import { formatBalance } from "../../components/trade/types";
+import { formatBalance, formatRelativeTime } from "../../components/trade/types";
 
 type TradeApiResponse = {
   output?: string;
@@ -42,6 +48,12 @@ type BalanceApiResponse = {
   error?: string;
 };
 
+type PortfolioReportStatusResponse = {
+  report: { id?: string; generatedAt?: string; status?: string; actedAt?: string } | null;
+  message?: string;
+  error?: string;
+};
+
 const LOADING_STEPS = ["Connecting to Binance", "Analysing 20 markets", "Asking Claude", "Executing order"];
 const OPEN_POSITIONS_REFRESH_INTERVAL_MS = 60000;
 const PORTFOLIO_COLORS = ["var(--accent-purple)", "var(--accent-green)", "var(--accent-yellow)", "var(--accent-red)", "var(--accent-blue)", "#06b6d4"];
@@ -57,6 +69,9 @@ function extractSpendFromPrompt(prompt: string): { amount: number; quoteAsset: s
 
 export default function TradePage() {
   const { user, logout, token } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tradeCommandRef = useRef<HTMLDivElement | null>(null);
   const [prompt, setPrompt] = useState("invest 10 USDT for maximum profit");
   const [loading, setLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
@@ -99,12 +114,45 @@ export default function TradePage() {
   const [isSelling, setIsSelling] = useState(false);
   const [sellResult, setSellResult] = useState<SellApiResponse | null>(null);
   const [sellErrorMessage, setSellErrorMessage] = useState<string | null>(null);
+  const [hasActivePortfolioReport, setHasActivePortfolioReport] = useState(false);
+  const [portfolioReportGeneratedAt, setPortfolioReportGeneratedAt] = useState<string | null>(null);
+  const [prefillAsset, setPrefillAsset] = useState<string | null>(null);
+  const [prefillAmount, setPrefillAmount] = useState<number | null>(null);
+  const [prefillQuote, setPrefillQuote] = useState<string>("USDT");
+  const [prefillReportId, setPrefillReportId] = useState<string | null>(null);
+  const [prefillBannerVisible, setPrefillBannerVisible] = useState(false);
+  const [prefillPromptSeed, setPrefillPromptSeed] = useState<string | null>(null);
+  const [prefillBalanceWarning, setPrefillBalanceWarning] = useState<string | null>(null);
+  const [tradeFromPortfolioSuccess, setTradeFromPortfolioSuccess] = useState(false);
 
   const { data: tradeHistoryData, isLoading: tradesLoading, error: tradesError, refetch: refetchTradeHistory } = useTradeHistory(token, tradePage, 10);
   const { data: openPositionsData, isLoading: openPositionsLoading, error: openPositionsError, refetch: refetchOpenPositions } = useOpenPositions(token);
   const { data: userStats, isLoading: statsLoading, refetch: refetchStats } = useUserStats(token);
 
   useEffect(() => { void fetchAllBalances(); }, []);
+
+  useEffect(() => {
+    const asset = searchParams.get("asset")?.trim().toUpperCase();
+    const amountRaw = searchParams.get("amount")?.trim();
+    const quote = searchParams.get("quote")?.trim().toUpperCase() || "USDT";
+    const reportId = searchParams.get("reportId")?.trim() ?? null;
+    const amount = amountRaw ? Number(amountRaw) : NaN;
+    if (asset && Number.isFinite(amount) && amount > 0) {
+      const prefillPrompt = `invest ${amount} ${quote} in ${asset} for maximum profit`;
+      setPrompt(prefillPrompt);
+      setSelectedAsset(quote);
+      setPrefillAsset(asset);
+      setPrefillAmount(amount);
+      setPrefillQuote(quote);
+      setPrefillReportId(reportId);
+      setPrefillBannerVisible(true);
+      setPrefillPromptSeed(prefillPrompt);
+      setTradeFromPortfolioSuccess(false);
+      window.setTimeout(() => {
+        tradeCommandRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 150);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     const load = async () => {
@@ -137,6 +185,26 @@ export default function TradePage() {
       } catch { /* use defaults */ }
     };
     void load();
+  }, [logout]);
+
+  useEffect(() => {
+    const loadPortfolioStatus = async () => {
+      try {
+        const res = await apiCall("/api/portfolio/report", { method: "GET", logout });
+        const data = (await res.json()) as PortfolioReportStatusResponse;
+        if (!res.ok || !data.report) {
+          setHasActivePortfolioReport(false);
+          setPortfolioReportGeneratedAt(null);
+          return;
+        }
+        setHasActivePortfolioReport(data.report.status === "active");
+        setPortfolioReportGeneratedAt(data.report.generatedAt ?? null);
+      } catch {
+        setHasActivePortfolioReport(false);
+        setPortfolioReportGeneratedAt(null);
+      }
+    };
+    void loadPortfolioStatus();
   }, [logout]);
 
   useEffect(() => {
@@ -183,6 +251,28 @@ export default function TradePage() {
     if (!selectedAsset) return;
     void fetchSingleAssetBalance(selectedAsset);
   }, [selectedAsset]);
+
+  useEffect(() => {
+    if (!prefillBannerVisible || prefillAmount === null) return;
+    if (prefillQuote.toUpperCase() !== selectedAsset.toUpperCase()) return;
+    const available = Number(headerBalance?.free ?? 0);
+    if (!Number.isFinite(available) || available <= 0) return;
+    if (prefillAmount <= available) {
+      setPrefillBalanceWarning(null);
+      return;
+    }
+    const adjusted = Math.max(0, Math.floor((available - 1) * 10000) / 10000);
+    if (adjusted <= 0) return;
+    setPrefillAmount(adjusted);
+    if (prefillAsset) {
+      const adjustedPrompt = `invest ${adjusted} ${prefillQuote} in ${prefillAsset} for maximum profit`;
+      setPrompt(adjustedPrompt);
+      setPrefillPromptSeed(adjustedPrompt);
+    }
+    setPrefillBalanceWarning(
+      `Suggested amount of ${prefillAmount} ${prefillQuote} exceeds your available balance of ${available.toFixed(2)} ${prefillQuote}. The amount has been adjusted.`
+    );
+  }, [headerBalance?.free, prefillAmount, prefillAsset, prefillBannerVisible, prefillQuote, selectedAsset]);
 
   useEffect(() => {
     const target = headerBalance?.free ?? 0;
@@ -245,6 +335,29 @@ export default function TradePage() {
   const updateStrategy = <K extends keyof StrategyState>(key: K, value: StrategyState[K]) =>
     setStrategy((prev) => ({ ...prev, [key]: value }));
 
+  const clearPortfolioPrefill = (clearPrompt = false) => {
+    setPrefillBannerVisible(false);
+    setPrefillAsset(null);
+    setPrefillAmount(null);
+    setPrefillReportId(null);
+    setPrefillPromptSeed(null);
+    setPrefillBalanceWarning(null);
+    if (clearPrompt) {
+      setPrompt("");
+    }
+  };
+
+  const handlePromptChange = (value: string) => {
+    setPrompt(value);
+    if (
+      prefillBannerVisible &&
+      prefillPromptSeed &&
+      value.trim() !== prefillPromptSeed.trim()
+    ) {
+      clearPortfolioPrefill(false);
+    }
+  };
+
   const addExcludedAsset = (raw: string) => {
     const parsed = raw.trim().replace(/,/g, "").toUpperCase();
     if (!parsed) return;
@@ -303,12 +416,24 @@ export default function TradePage() {
     try {
       const stepTimer = window.setInterval(() => setLoadingStep((c) => (c < LOADING_STEPS.length - 1 ? c + 1 : c)), 1500);
       const [res] = await Promise.all([
-        apiCall("/api/trade", { method: "POST", body: { prompt, amount: spend?.amount, quoteAsset: spend?.quoteAsset, strategy }, logout }),
+        apiCall("/api/trade", {
+          method: "POST",
+          body: {
+            prompt,
+            asset: prefillBannerVisible ? prefillAsset ?? undefined : undefined,
+            amount: spend?.amount,
+            quoteAsset: spend?.quoteAsset,
+            strategy,
+            reportId: prefillBannerVisible ? prefillReportId : undefined
+          },
+          logout
+        }),
         new Promise((resolve) => window.setTimeout(resolve, 6000)),
       ]);
       window.clearInterval(stepTimer);
       const data = (await (res as Response).json()) as TradeApiResponse;
       if (!(res as Response).ok) {
+        setTradeFromPortfolioSuccess(false);
         const record: TradeRecord = {
           kind: "error",
           message: data.error ?? "Trade rejected.",
@@ -341,10 +466,29 @@ export default function TradePage() {
           timestamp: ts,
         };
         setResult(record);
+        setTradeFromPortfolioSuccess(Boolean(prefillBannerVisible && prefillReportId));
+        if (prefillBannerVisible && prefillReportId) {
+          clearPortfolioPrefill(false);
+          try {
+            const statusRes = await apiCall("/api/portfolio/report", { method: "GET", logout });
+            const statusData = (await statusRes.json()) as PortfolioReportStatusResponse;
+            if (statusRes.ok && statusData.report) {
+              setHasActivePortfolioReport(statusData.report.status === "active");
+              setPortfolioReportGeneratedAt(statusData.report.generatedAt ?? null);
+            } else {
+              setHasActivePortfolioReport(false);
+            }
+          } catch {
+            // Ignore non-critical refresh failures.
+          }
+        } else {
+          setTradeFromPortfolioSuccess(false);
+        }
         void fetchAllBalances();
         void Promise.all([refetchOpenPositions(), refetchTradeHistory(), refetchStats()]);
       }
     } catch (err) {
+      setTradeFromPortfolioSuccess(false);
       setResult({ kind: "error", message: err instanceof Error ? err.message : "Network error.", timestamp: ts });
     } finally {
       setLoading(false);
@@ -400,35 +544,43 @@ export default function TradePage() {
   return (
     <ProtectedRoute>
       <div className="trade-v2-page">
-        <div className="landing-container trade-v2-container">
-          <section className="pro-topbar">
-            <div className="pro-topbar-left">
-              <Link href="/" className="pro-logo">
-                <Zap size={15} />
-                TradeBot AI
-              </Link>
-              <div className="pro-status">
-                <span className={`trade-v2-status-dot ${botActive ? "active" : "paused"}`} />
-                {botActive ? "Bot Active" : "Bot Paused"}
+        <div className="pro-topbar-bleed">
+          <div className="landing-container">
+            <section className="pro-topbar">
+              <div className="pro-topbar-left">
+                <Link href="/" className="pro-logo">
+                  <Zap size={15} />
+                  TradeBot AI
+                </Link>
+                <div className="pro-nav-links">
+                  <Link href="/trade" className="pro-nav-link active">Trade</Link>
+                  <Link href="/portfolio" className="pro-nav-link">Portfolio</Link>
+                </div>
+                <div className="pro-status">
+                  <span className={`trade-v2-status-dot ${botActive ? "active" : "paused"}`} />
+                  {botActive ? "Bot Active" : "Bot Paused"}
+                </div>
               </div>
-            </div>
-            <div className="pro-topbar-right">
-              <button
-                type="button"
-                className="pro-user-pill"
-                onClick={() => { setShowPreferences((v) => !v); setPreferencesMessage(null); }}
-              >
-                <SlidersHorizontal size={14} />
-                <span>My Preferences</span>
-              </button>
-              <span className="pro-time">{new Date(clock).toLocaleString()}</span>
-              <button type="button" className="pro-user-pill" onClick={logout}>
-                <span>{user?.name ?? "User"}</span>
-                <LogOut size={14} />
-              </button>
-            </div>
-          </section>
+              <div className="pro-topbar-right">
+                <button
+                  type="button"
+                  className="pro-user-pill"
+                  onClick={() => { setShowPreferences((v) => !v); setPreferencesMessage(null); }}
+                >
+                  <SlidersHorizontal size={14} />
+                  <span>My Preferences</span>
+                </button>
+                <span className="pro-time">{new Date(clock).toLocaleString()}</span>
+                <button type="button" className="pro-user-pill" onClick={logout}>
+                  <span>{user?.name ?? "User"}</span>
+                  <LogOut size={14} />
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
 
+        <div className="landing-container trade-v2-container">
           {showPreferences ? (
             <PreferencesPanel
               strategy={strategy}
@@ -476,6 +628,30 @@ export default function TradePage() {
             onAssetChange={setSelectedAsset}
             onRefreshBalance={() => void fetchSingleAssetBalance(selectedAsset)}
           />
+          <Link href="/portfolio" className="portfolio-nav-card">
+            <div className="portfolio-nav-left">
+              <div className="portfolio-nav-icon">
+                <BarChart3 size={16} />
+              </div>
+              <div>
+                <p className="portfolio-nav-title">Portfolio Analysis</p>
+                <p className="portfolio-nav-subtitle">AI analysis of your holdings</p>
+              </div>
+            </div>
+            <div className="portfolio-nav-right">
+              {hasActivePortfolioReport && portfolioReportGeneratedAt ? (
+                <span className="portfolio-nav-status updated">
+                  <span className="dot" />
+                  Updated {formatRelativeTime(portfolioReportGeneratedAt)}
+                </span>
+              ) : (
+                <span className="portfolio-nav-status generate">Generate</span>
+              )}
+              <span className="portfolio-nav-btn">
+                View Report <ArrowRight size={13} />
+              </span>
+            </div>
+          </Link>
 
           <OpenPositions
             positions={openPositionsData}
@@ -493,12 +669,67 @@ export default function TradePage() {
 
           <section className="trade-v2-layout">
             <div className="trade-v2-main">
+              <div ref={tradeCommandRef} id="trade-command-section" />
+              {prefillBannerVisible && prefillAsset ? (
+                <div
+                  style={{
+                    border: "1px solid rgba(168,85,247,0.35)",
+                    background: "rgba(76,29,149,0.22)",
+                    color: "#c4b5fd",
+                    borderRadius: 10,
+                    padding: "10px 12px",
+                    marginBottom: 10,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10
+                  }}
+                >
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <Star size={14} />
+                    <span>Pre-filled from your Portfolio Analysis — asset {prefillAsset}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => clearPortfolioPrefill(true)}
+                    aria-label="Dismiss prefill"
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      color: "#c4b5fd",
+                      cursor: "pointer",
+                      display: "inline-flex"
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
+              {prefillBannerVisible && prefillBalanceWarning ? (
+                <div
+                  style={{
+                    border: "1px solid rgba(245,158,11,0.32)",
+                    background: "rgba(120,53,15,0.24)",
+                    color: "#fcd34d",
+                    borderRadius: 10,
+                    padding: "9px 11px",
+                    marginBottom: 10,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 8,
+                    width: "100%"
+                  }}
+                >
+                  <AlertTriangle size={14} />
+                  <span>{prefillBalanceWarning}</span>
+                </div>
+              ) : null}
               <TradeCommandPanel
                 prompt={prompt}
                 loading={loading}
                 loadingStep={loadingStep}
                 detectedSpend={detected}
-                onPromptChange={setPrompt}
+                onPromptChange={handlePromptChange}
                 onSubmit={handleTrade}
               />
               <TradeResultCard
@@ -506,8 +737,33 @@ export default function TradePage() {
                 loading={loading}
                 loadingStep={loadingStep}
                 sellResult={sellResult}
-                onTradeAgain={setPrompt}
+                onTradeAgain={handlePromptChange}
               />
+              {tradeFromPortfolioSuccess && result?.kind === "success" ? (
+                <div
+                  style={{
+                    marginTop: 10,
+                    border: "1px solid rgba(168,85,247,0.28)",
+                    background: "rgba(76,29,149,0.16)",
+                    color: "#c4b5fd",
+                    borderRadius: 10,
+                    padding: "8px 10px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    flexWrap: "wrap"
+                  }}
+                >
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+                    <Star size={13} />
+                    <span>This trade was recommended by your Portfolio Analysis.</span>
+                  </div>
+                  <Link href="/portfolio" style={{ color: "#c4b5fd", textDecoration: "underline", fontSize: 12 }}>
+                    View Report
+                  </Link>
+                </div>
+              ) : null}
             </div>
             <MarketPulseSidebar
               pulseData={pulseData}
@@ -516,6 +772,7 @@ export default function TradePage() {
               pulseUpdatedAt={pulseUpdatedAt}
               userStats={userStats}
               statsLoading={statsLoading}
+              logout={logout}
             />
           </section>
 

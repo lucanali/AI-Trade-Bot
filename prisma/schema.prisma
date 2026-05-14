@@ -14,6 +14,7 @@ model User {
   passwordHash     String
   isEmailVerified  Boolean             @default(false)
   isOnboarded      Boolean             @default(false)
+  slackChannelId   String?
   slackUserId      String?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
@@ -21,6 +22,7 @@ model User {
   userStrategy     UserStrategy?
   positions        Position[]
   trades           Trade[]
+  portfolioReports PortfolioReport[]
 }
 
 model ExchangeConnection {
@@ -101,4 +103,20 @@ model Trade {
   executedAt DateTime  @default(now())
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   position   Position? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+}
+
+model PortfolioReport {
+  id               String   @id @default(cuid())
+  userId           String
+  generatedAt      DateTime @default(now())
+  assetsAnalysed   Json
+  bestOpportunity  Json
+  assetsSelected   Json
+  status           String   @default("active")
+  expiresAt        DateTime
+  actedAt          DateTime?
+  actedTradeId     String?
+  slackMessageTs   String?
+  slackChannelId   String?
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

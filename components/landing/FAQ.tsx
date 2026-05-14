@@ -6,33 +6,30 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "..
 const faqs = [
   {
     q: "Is my money safe?",
-    a: "Yes. We use trade-only API keys that cannot withdraw funds and we encrypt credentials end-to-end."
+    a: "Yes. Trade-only API keys cannot withdraw funds, and credentials are encrypted end-to-end."
   },
   {
-    q: "Does the bot trade automatically?",
-    a: "No. Every trade requires your approval in Slack before anything executes."
+    q: "How do I approve or execute trades?",
+    a: "TradeBot offers both: direct execution and approval from the dashboard, or the Slack bot when Slack is connected. Use whichever flow you prefer—they stay in sync."
   },
   {
-    q: "What exchanges do you support?",
-    a: "Binance is supported in the first version, with more exchanges coming soon."
+    q: "How often are recommendations refreshed?",
+    a: "The AI reviews markets on a regular cadence—about every 30 minutes—so new recommendations and context appear without overwhelming you."
   },
   {
-    q: "How does Claude decide what to trade?",
-    a: "Claude reads live prices, news headlines, and market sentiment for top liquid assets and picks the best risk-adjusted opportunity."
-  },
-  {
-    q: "Can I lose money?",
-    a: "Yes. Crypto trading always carries risk. The bot analyses data but cannot guarantee profits."
+    q: "How does the AI decide what to trade?",
+    a: "The AI reads live prices, news headlines, and market sentiment for top liquid assets and picks the best risk-adjusted opportunity."
   },
   {
     q: "How do I get started?",
-    a: "Create your account, generate a trade-only Binance API key, paste it into TradeBot, connect Slack, and activate your bot."
+    a:
+      "Create an account, generate a trade-only Binance API key, paste it into TradeBot, and activate the bot. Slack is optional: connect it only if you want notifications and approvals in Slack; otherwise use the dashboard alone."
   }
 ];
 
 export function FAQ() {
   return (
-    <section className="landing-section">
+    <section id="faq" className="landing-section">
       <div className="landing-container landing-faq">
         <motion.h2 className="landing-section-title" initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}>
           Frequently Asked Questions

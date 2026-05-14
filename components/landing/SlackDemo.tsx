@@ -27,7 +27,7 @@ export function SlackDemo() {
           <div className="landing-slack-message">
             <MessageSquare size={16} />
             <p>
-              <strong>BTC/USDT opportunity detected.</strong> Claude recommends buying BTC.
+              <strong>BTC/USDT opportunity detected.</strong> AI analysis recommends buying BTC.
               <br />
               Reasoning - BTC is showing strong momentum with ETF inflow at a record high today and fear and greed
               index at 72.

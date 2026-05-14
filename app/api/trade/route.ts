@@ -28,6 +28,12 @@ import { initScheduler } from "../../../lib/schedulerInit";
 // This initialises the background monitoring scheduler on first API call.
 initScheduler();
 
+function extractRequestedAssetFromPrompt(prompt: string): string | null {
+  const match = prompt.match(/\bin\s+([a-zA-Z0-9]{2,20})\b/i);
+  if (!match?.[1]) return null;
+  return match[1].toUpperCase();
+}
+
 export async function POST(request: Request) {
   try {
     let userId: string;
@@ -47,9 +53,27 @@ export async function POST(request: Request) {
       prompt?: string;
       amount?: number;
       quoteAsset?: string;
+      asset?: string;
       strategy?: unknown;
+      reportId?: string;
     };
-    const { userPrompt, requestedAmountToSpend, quoteAsset, strategy } = validateTradeRequest(body);
+    const reportId = typeof body.reportId === "string" && body.reportId.trim().length > 0
+      ? body.reportId.trim()
+      : null;
+    const directAsset = typeof body.asset === "string" && body.asset.trim().length > 0
+      ? body.asset.trim().toUpperCase()
+      : null;
+    const directAmount = typeof body.amount === "number" && Number.isFinite(body.amount) && body.amount > 0
+      ? body.amount
+      : null;
+    const isPortfolioDirectTrade = Boolean(reportId && directAsset && directAmount !== null);
+    const validatedTrade = isPortfolioDirectTrade ? null : validateTradeRequest(body);
+    const userPrompt = validatedTrade?.userPrompt ?? "";
+    const requestedAmountToSpend = validatedTrade?.requestedAmountToSpend ?? directAmount ?? 0;
+    const quoteAsset = validatedTrade?.quoteAsset ?? (body.quoteAsset?.trim().toUpperCase() || "USDT");
+    const strategy = validatedTrade?.strategy;
+    const promptRequestedAsset =
+      !isPortfolioDirectTrade && userPrompt ? extractRequestedAssetFromPrompt(userPrompt) : null;
     const exchangeConnection = await prisma.exchangeConnection.findFirst({
       where: {
         userId,
@@ -117,6 +141,363 @@ export async function POST(request: Request) {
 
     const marketsBySymbol = await loadMarkets(exchange);
     const allMarkets = Object.values(marketsBySymbol);
+
+    if (isPortfolioDirectTrade && directAsset && directAmount !== null) {
+      const directQuoteAsset = (body.quoteAsset?.trim().toUpperCase() || quoteAsset || "USDT");
+      console.log(
+        "Trade originated from portfolio report",
+        reportId,
+        "— skipping Claude analysis, executing directly."
+      );
+
+      if (!hasAnyActiveQuoteMarket(allMarkets, directQuoteAsset)) {
+        return NextResponse.json(
+          {
+            error:
+              `${directQuoteAsset} is not currently available as a trading currency on Binance. ` +
+              "Please use USDT or USDC."
+          },
+          { status: 400 }
+        );
+      }
+
+      const directMarkets = getActiveQuoteMarkets(allMarkets, directQuoteAsset);
+      if (directMarkets.length === 0) {
+        return NextResponse.json(
+          { error: `No active ${directQuoteAsset} spot markets available on Binance.` },
+          { status: 500 }
+        );
+      }
+
+      const symbol = `${directAsset}/${directQuoteAsset}`;
+      const directMarketSymbols = directMarkets.map((market) => market.symbol);
+      const market = marketsBySymbol[symbol];
+      if (!market || !directMarketSymbols.includes(symbol)) {
+        return NextResponse.json(
+          {
+            error:
+              `The recommended asset ${directAsset} is not available for trading on your current exchange.`
+          },
+          { status: 400 }
+        );
+      }
+
+      const amountToSpend = directAmount;
+      const minNotional = getMinNotional(market);
+      if (minNotional > 0 && amountToSpend < minNotional) {
+        return NextResponse.json(
+          {
+            error:
+              "Requested amount is below Binance's minimum notional for this market. " +
+              `Please increase the ${directQuoteAsset} amount.`,
+            requestedAmountToSpend: directAmount,
+            minNotional,
+            quoteAsset: directQuoteAsset,
+            symbol
+          },
+          { status: 400 }
+        );
+      }
+
+      const availableQuoteBalance = await getAvailableQuoteBalance(exchange, directQuoteAsset);
+      if (availableQuoteBalance < amountToSpend) {
+        return NextResponse.json(
+          {
+            error: `Insufficient ${directQuoteAsset} balance.`,
+            requestedAmountToSpend: directAmount,
+            availableQuoteBalance,
+            quoteAsset: directQuoteAsset,
+            symbol
+          },
+          { status: 400 }
+        );
+      }
+
+      const recommendation = {
+        asset: directAsset,
+        reasoning: "Trade executed from portfolio analysis recommendation.",
+        confidence: 100
+      };
+
+      const order = await placeMarketBuyOrder({
+        exchange,
+        symbol,
+        amountToSpend
+      });
+      const output = buildConsoleOutput({
+        recommendation,
+        symbol,
+        amountSpent: amountToSpend,
+        quoteAsset: directQuoteAsset,
+        order
+      });
+      console.log(output);
+      console.log("Raw order response:", order);
+
+      let positionId: string | null = null;
+      let tradeId: string | null = null;
+      const normalizedStatus = String(order.status ?? "").toUpperCase();
+      const isSuccessfulOrder = normalizedStatus === "FILLED" || normalizedStatus === "CLOSED";
+
+      if (isSuccessfulOrder) {
+        try {
+          const entryPrice = Number(order.average ?? 0);
+          const quantity = Number(order.filled ?? order.amount ?? 0);
+          const amountSpent = Number(order.cost ?? amountToSpend);
+
+          const savedPosition = await prisma.position.create({
+            data: {
+              userId,
+              asset: directAsset,
+              symbol,
+              entryPrice,
+              quantity,
+              amountSpent,
+              quoteAsset: directQuoteAsset,
+              isOpen: true,
+              status: "open",
+              entryReasoning: recommendation.reasoning,
+              entryConfidence: recommendation.confidence,
+              riskProfileUsed: effectiveStrategy.riskProfile,
+              maxLossPctUsed: effectiveStrategy.maxLossPct,
+              profitTargetPctUsed: effectiveStrategy.profitTargetPct,
+              timeHorizonUsed: effectiveStrategy.timeHorizon,
+              openedAt: new Date()
+            }
+          });
+
+          const savedTrade = await prisma.trade.create({
+            data: {
+              userId,
+              positionId: savedPosition.id,
+              action: "BUY",
+              asset: directAsset,
+              symbol,
+              amountUsdt: amountSpent,
+              price: entryPrice,
+              quantity,
+              orderId: String(order.id ?? "N/A"),
+              reasoning: recommendation.reasoning,
+              confidence: recommendation.confidence
+            }
+          });
+
+          positionId = savedPosition.id;
+          tradeId = savedTrade.id;
+
+          if (reportId) {
+            try {
+              const actedAt = new Date();
+              await prisma.portfolioReport.updateMany({
+                where: {
+                  id: reportId,
+                  userId
+                },
+                data: {
+                  status: "acted",
+                  actedAt,
+                  actedTradeId: savedTrade.id
+                }
+              });
+            } catch {
+              // Do not block trade execution if report link fails.
+            }
+          }
+
+          console.log("Position saved:", positionId, "Trade saved:", tradeId);
+        } catch (saveError) {
+          console.error("Trade database save error:", saveError);
+        }
+      }
+
+      return NextResponse.json({
+        output,
+        recommendation,
+        order,
+        requestedAmountToSpend: directAmount,
+        effectiveAmountToSpend: amountToSpend,
+        quoteAsset: directQuoteAsset,
+        minNotional,
+        availableQuoteBalance,
+        positionId,
+        tradeId
+      });
+    }
+
+    if (promptRequestedAsset) {
+      console.log(
+        "Trade contains explicit asset request in prompt — executing directly for asset:",
+        promptRequestedAsset
+      );
+
+      if (!hasAnyActiveQuoteMarket(allMarkets, quoteAsset)) {
+        return NextResponse.json(
+          {
+            error:
+              `${quoteAsset} is not currently available as a trading currency on Binance. ` +
+              "Please use USDT or USDC."
+          },
+          { status: 400 }
+        );
+      }
+
+      const directMarkets = getActiveQuoteMarkets(allMarkets, quoteAsset);
+      if (directMarkets.length === 0) {
+        return NextResponse.json(
+          { error: `No active ${quoteAsset} spot markets available on Binance.` },
+          { status: 500 }
+        );
+      }
+
+      const symbol = `${promptRequestedAsset}/${quoteAsset}`;
+      const directMarketSymbols = directMarkets.map((market) => market.symbol);
+      const market = marketsBySymbol[symbol];
+      if (!market || !directMarketSymbols.includes(symbol)) {
+        return NextResponse.json(
+          {
+            error:
+              `The requested asset ${promptRequestedAsset} is not available for trading on your current exchange.`
+          },
+          { status: 400 }
+        );
+      }
+
+      const availableQuoteBalance = await getAvailableQuoteBalance(exchange, quoteAsset);
+      if (availableQuoteBalance < effectiveStrategy.stopLossFloor) {
+        return NextResponse.json(
+          {
+            error: `Trading paused — your balance is below your configured stop loss floor of ${effectiveStrategy.stopLossFloor} ${quoteAsset}.`,
+            availableQuoteBalance,
+            quoteAsset
+          },
+          { status: 400 }
+        );
+      }
+
+      const amountToSpend = Math.min(requestedAmountToSpend, effectiveStrategy.maxPerTrade);
+      if (amountToSpend < requestedAmountToSpend) {
+        console.log(`Trade amount capped at user's maxPerTrade setting: ${effectiveStrategy.maxPerTrade}`);
+      }
+
+      const minNotional = getMinNotional(market);
+      if (minNotional > 0 && amountToSpend < minNotional) {
+        return NextResponse.json(
+          {
+            error:
+              "Requested amount is below Binance's minimum notional for this market. " +
+              `Please increase the ${quoteAsset} amount.`,
+            requestedAmountToSpend,
+            minNotional,
+            quoteAsset,
+            symbol
+          },
+          { status: 400 }
+        );
+      }
+
+      if (availableQuoteBalance < amountToSpend) {
+        return NextResponse.json(
+          {
+            error: `Insufficient ${quoteAsset} balance.`,
+            requestedAmountToSpend,
+            availableQuoteBalance,
+            quoteAsset,
+            symbol
+          },
+          { status: 400 }
+        );
+      }
+
+      const recommendation = {
+        asset: promptRequestedAsset,
+        reasoning: "Trade executed based on explicit asset request from user prompt.",
+        confidence: 100
+      };
+
+      const order = await placeMarketBuyOrder({
+        exchange,
+        symbol,
+        amountToSpend
+      });
+      const output = buildConsoleOutput({
+        recommendation,
+        symbol,
+        amountSpent: amountToSpend,
+        quoteAsset,
+        order
+      });
+      console.log(output);
+      console.log("Raw order response:", order);
+
+      let positionId: string | null = null;
+      let tradeId: string | null = null;
+      const normalizedStatus = String(order.status ?? "").toUpperCase();
+      const isSuccessfulOrder = normalizedStatus === "FILLED" || normalizedStatus === "CLOSED";
+
+      if (isSuccessfulOrder) {
+        try {
+          const entryPrice = Number(order.average ?? 0);
+          const quantity = Number(order.filled ?? order.amount ?? 0);
+          const amountSpent = Number(order.cost ?? amountToSpend);
+
+          const savedPosition = await prisma.position.create({
+            data: {
+              userId,
+              asset: promptRequestedAsset,
+              symbol,
+              entryPrice,
+              quantity,
+              amountSpent,
+              quoteAsset,
+              isOpen: true,
+              status: "open",
+              entryReasoning: recommendation.reasoning,
+              entryConfidence: recommendation.confidence,
+              riskProfileUsed: effectiveStrategy.riskProfile,
+              maxLossPctUsed: effectiveStrategy.maxLossPct,
+              profitTargetPctUsed: effectiveStrategy.profitTargetPct,
+              timeHorizonUsed: effectiveStrategy.timeHorizon,
+              openedAt: new Date()
+            }
+          });
+
+          const savedTrade = await prisma.trade.create({
+            data: {
+              userId,
+              positionId: savedPosition.id,
+              action: "BUY",
+              asset: promptRequestedAsset,
+              symbol,
+              amountUsdt: amountSpent,
+              price: entryPrice,
+              quantity,
+              orderId: String(order.id ?? "N/A"),
+              reasoning: recommendation.reasoning,
+              confidence: recommendation.confidence
+            }
+          });
+
+          positionId = savedPosition.id;
+          tradeId = savedTrade.id;
+          console.log("Position saved:", positionId, "Trade saved:", tradeId);
+        } catch (saveError) {
+          console.error("Trade database save error:", saveError);
+        }
+      }
+
+      return NextResponse.json({
+        output,
+        recommendation,
+        order,
+        requestedAmountToSpend,
+        effectiveAmountToSpend: amountToSpend,
+        quoteAsset,
+        minNotional,
+        availableQuoteBalance,
+        positionId,
+        tradeId
+      });
+    }
 
     if (!hasAnyActiveQuoteMarket(allMarkets, quoteAsset)) {
       return NextResponse.json(
@@ -218,7 +599,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            `Claude returned ${recommendation.asset}, but ${symbol} is not a valid available market for this run.`
+            `The recommended asset ${recommendation.asset} is not available for trading on your current exchange.`
         },
         { status: 400 }
       );
@@ -314,6 +695,26 @@ export async function POST(request: Request) {
 
         positionId = savedPosition.id;
         tradeId = savedTrade.id;
+
+        if (reportId) {
+          try {
+            const actedAt = new Date();
+            await prisma.portfolioReport.updateMany({
+              where: {
+                id: reportId,
+                userId
+              },
+              data: {
+                status: "acted",
+                actedAt,
+                actedTradeId: savedTrade.id
+              }
+            });
+          } catch {
+            // Do not block trade execution if report link fails.
+          }
+        }
+
         console.log("Position saved:", positionId, "Trade saved:", tradeId);
       } catch (saveError) {
         console.error("Trade database save error:", saveError);

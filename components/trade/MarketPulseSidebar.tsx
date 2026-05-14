@@ -3,6 +3,7 @@
 import { RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import type { PulseItem, UserStats } from "./types";
 import { formatBalance } from "./types";
+import { SlackNotificationsCard } from "./SlackNotificationsCard";
 
 type Props = {
   pulseData: PulseItem[];
@@ -11,11 +12,22 @@ type Props = {
   pulseUpdatedAt: number | null;
   userStats: UserStats | null;
   statsLoading: boolean;
+  logout: () => void;
 };
 
-export function MarketPulseSidebar({ pulseData, pulseFlash, pulseRefreshing, pulseUpdatedAt, userStats, statsLoading }: Props) {
+export function MarketPulseSidebar({
+  pulseData,
+  pulseFlash,
+  pulseRefreshing,
+  pulseUpdatedAt,
+  userStats,
+  statsLoading,
+  logout,
+}: Props) {
   return (
     <aside className="trade-v2-sidebar" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+
+      <SlackNotificationsCard logout={logout} />
 
       {/* ── Top Assets ── */}
       <div className={`trade-v2-card pro-card${pulseFlash ? " glow-green" : ""}`} style={{ padding: 16, transition: "box-shadow .3s" }}>

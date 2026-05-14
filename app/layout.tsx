@@ -2,6 +2,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Navbar } from "../components/landing/Navbar";
+import { AppContent } from "../components/layout/AppContent";
 import { AuthProvider } from "../lib/context/AuthContext";
 
 export const metadata: Metadata = {
@@ -21,7 +22,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
         <AuthProvider>
           <div className="app-shell">
             <Navbar />
-            <div className="app-content">{children}</div>
+            <AppContent>{children}</AppContent>
           </div>
         </AuthProvider>
       </body>

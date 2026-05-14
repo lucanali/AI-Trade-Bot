@@ -7,22 +7,20 @@ import { Menu, X, Zap } from "lucide-react";
 import { Button } from "../ui/button";
 import { NavigationMenu, NavigationMenuItem, NavigationMenuLink, NavigationMenuList } from "../ui/navigation-menu";
 import { useAuth } from "../../lib/context/AuthContext";
+import { isDashboardShellPath } from "../../lib/shellPaths";
 
 export function Navbar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const { isAuthenticated } = useAuth();
-  const shouldHideNavbar =
-    pathname.startsWith("/trade") ||
-    pathname.startsWith("/markets") ||
-    pathname.startsWith("/onboarding");
-  if (shouldHideNavbar) return null;
+  if (isDashboardShellPath(pathname)) return null;
   const isHome = pathname === "/";
 
   const navItems = [
     { label: "Features", href: isHome ? "#features" : "/#features" },
+    ...(isAuthenticated ? [{ label: "Portfolio", href: "/portfolio" }] : []),
     { label: "How It Works", href: isHome ? "#how-it-works" : "/#how-it-works" },
-    { label: "Pricing", href: isHome ? "#pricing" : "/#pricing" }
+    { label: "FAQ", href: isHome ? "#faq" : "/#faq" }
   ];
   const isTradePage = pathname === "/trade";
   const launchHref = isAuthenticated ? "/trade" : "/signup";
@@ -60,6 +58,11 @@ export function Navbar() {
         </NavigationMenu>
 
         <div className="landing-navbar-actions">
+          {!isAuthenticated ? (
+            <Button variant="outline" asChild className="landing-signin-btn">
+              <Link href="/login">Sign in</Link>
+            </Button>
+          ) : null}
           <Button asChild className={`landing-launch-btn ${isTradePage ? "landing-launch-btn-active" : ""}`}>
             <Link href={launchHref}>{isTradePage ? "Dashboard" : launchLabel}</Link>
           </Button>
@@ -76,6 +79,11 @@ export function Navbar() {
       </div>
       {open ? (
         <div className="landing-mobile-menu">
+          {!isAuthenticated ? (
+            <Link href="/login" className="landing-mobile-link landing-mobile-signin" onClick={() => setOpen(false)}>
+              Sign in
+            </Link>
+          ) : null}
           {!isHome ? (
             <Link href="/" className="landing-mobile-link" onClick={() => setOpen(false)}>
               Home

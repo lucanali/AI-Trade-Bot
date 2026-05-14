@@ -54,11 +54,24 @@ export function hasAnyActiveQuoteMarket(markets: ExchangeMarket[], quoteAsset: s
   return markets.some((market) => market.active !== false && market.quote === quoteAsset);
 }
 
+const FETCH_TICKERS_CHUNK_SIZE = 50;
+
 export async function fetchTickersForSymbols(
   exchange: BinanceExchangeLike,
   symbols: string[]
 ): Promise<Record<string, ExchangeTicker>> {
-  return (await exchange.fetchTickers(symbols)) as unknown as Record<string, ExchangeTicker>;
+  const unique = [...new Set(symbols.map((s) => String(s ?? "").trim()).filter(Boolean))];
+  if (unique.length === 0) {
+    return {};
+  }
+
+  const merged: Record<string, ExchangeTicker> = {};
+  for (let i = 0; i < unique.length; i += FETCH_TICKERS_CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + FETCH_TICKERS_CHUNK_SIZE);
+    const batch = (await exchange.fetchTickers(chunk)) as unknown as Record<string, ExchangeTicker>;
+    Object.assign(merged, batch);
+  }
+  return merged;
 }
 
 export function getMinNotional(market: BinanceMarketMetadata): number {

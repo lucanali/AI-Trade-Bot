@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import { Bot, Coins, FileCode2, Zap } from "lucide-react";
 
 const stack = [
-  { label: "Anthropic Claude", icon: Bot },
+  { label: "AI models", icon: Bot },
   { label: "Binance", icon: Coins },
   { label: "Next.js", icon: Zap },
   { label: "TypeScript", icon: FileCode2 }

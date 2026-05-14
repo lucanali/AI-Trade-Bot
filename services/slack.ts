@@ -3,7 +3,7 @@ import type { MonitoringDecision, MonitoringResult } from "./monitor";
 import type { Position, User } from "@prisma/client";
 import { WebClient } from "@slack/web-api";
 import { prisma } from "../lib/prisma";
-import { decrypt } from "../lib/encryption";
+import { recordScannerSlackBase, type OpportunityResult } from "./opportunityScanner";
 
 type PositionWithUser = Position & { user: User };
 
@@ -62,24 +62,34 @@ export async function sendSlackNotification(
   result: MonitoringResult,
   userId: string
 ): Promise<string | null> {
-  // Keep imports wired for upcoming execution flows that share this service.
   void ccxt;
-  void decrypt;
 
   if (!slackClient) {
     console.warn(`Slack not configured skipping notification for position ${position.id}`);
     return null;
   }
 
-  const user = await prisma.user.findUnique({
+  const dbUser = await prisma.user.findUnique({
     where: { id: userId },
-    select: { slackUserId: true }
+    select: { slackUserId: true, slackChannelId: true }
   });
 
-  if (!user?.slackUserId) {
-    console.warn(`No Slack user ID for user ${userId} skipping notification`);
+  const trimmedChannel = dbUser?.slackChannelId?.trim();
+  const trimmedMember = dbUser?.slackUserId?.trim();
+
+  let postChannel: string | null = null;
+  if (trimmedChannel && trimmedChannel.length > 0) {
+    postChannel = trimmedChannel;
+  } else if (trimmedMember && trimmedMember.length > 0) {
+    postChannel = trimmedMember;
+  }
+
+  if (!postChannel) {
+    console.warn(`Slack not configured for user ${userId}`);
     return null;
   }
+
+  const openedWithMemberIdOnly = !trimmedChannel && Boolean(trimmedMember);
 
   const urgencyColor =
     result.urgency === "high" ? "danger" : result.urgency === "medium" ? "warning" : "good";
@@ -225,14 +235,30 @@ export async function sendSlackNotification(
 
   try {
     const response = await slackClient.chat.postMessage({
-      channel: user.slackUserId,
+      channel: postChannel,
       text: `TradeBot AI — position update for ${position.asset}`,
       attachments: [{ color: urgencyColor }],
       blocks
     });
 
+    if (!response.ok) {
+      console.error("Slack chat.postMessage failed:", response.error ?? "unknown_error");
+      return null;
+    }
+
     const messageTs = response.ts ?? null;
     const messageChannelId = response.channel ?? null;
+
+    if (openedWithMemberIdOnly && messageChannelId && typeof messageChannelId === "string") {
+      try {
+        await prisma.user.update({
+          where: { id: userId },
+          data: { slackChannelId: messageChannelId }
+        });
+      } catch (persistErr) {
+        console.error("Failed to persist Slack channel ID on user:", persistErr);
+      }
+    }
 
     if (messageTs) {
       await prisma.$executeRaw`
@@ -252,5 +278,365 @@ export async function sendSlackNotification(
   } catch (error) {
     console.error("Failed to send Slack notification:", error);
     return null;
+  }
+}
+
+type BestOpportunityJson = {
+  asset?: string;
+  action?: string;
+  fromAsset?: string | null;
+  toAsset?: string | null;
+  suggestedAmount?: number;
+  fromAmount?: number;
+  holdingPeriod?: string;
+  expectedGain?: string;
+  confidence?: number;
+  reasoning?: string;
+};
+
+function slackEscapeMrkdwn(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export async function sendPortfolioNotification(userId: string, reportId: string): Promise<void> {
+  try {
+    if (!slackClient) {
+      console.log("Slack not configured — skipping portfolio notification");
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { userStrategy: true }
+    });
+
+    if (!user) {
+      console.log("No Slack configuration for user", userId);
+      return;
+    }
+
+    const trimmedChannel = user.slackChannelId?.trim();
+    const trimmedMember = user.slackUserId?.trim();
+    if (!trimmedChannel && !trimmedMember) {
+      console.log("No Slack configuration for user", userId);
+      return;
+    }
+
+    const postChannel = trimmedChannel && trimmedChannel.length > 0 ? trimmedChannel : trimmedMember!;
+
+    const report = await prisma.portfolioReport.findUnique({
+      where: { id: reportId }
+    });
+
+    if (!report || report.userId !== userId) {
+      console.log("Portfolio report not found for Slack notification", reportId);
+      return;
+    }
+
+    if (report.bestOpportunity === null || report.bestOpportunity === undefined) {
+      console.log("No best opportunity in report — skipping Slack notification");
+      return;
+    }
+
+    const bo = report.bestOpportunity as unknown as BestOpportunityJson;
+    const assetSymbol = String(bo.toAsset ?? bo.asset ?? "").trim().toUpperCase();
+    const rawAction = String(bo.action ?? "BUY").trim().toUpperCase();
+    const fromAssetRaw = bo.fromAsset != null && String(bo.fromAsset).trim().length > 0
+      ? String(bo.fromAsset).trim().toUpperCase()
+      : null;
+    const normalizedActionLabel =
+      rawAction === "SWAP" && (!fromAssetRaw || fromAssetRaw === "USDT" || fromAssetRaw === "USDC")
+        ? "BUY"
+        : rawAction === "SWAP"
+          ? "SWAP"
+          : rawAction || "BUY";
+
+    const suggestedAmount = Number(bo.suggestedAmount ?? bo.fromAmount ?? 0);
+    const holdingPeriod = String(bo.holdingPeriod ?? "—");
+    const expectedGain = String(bo.expectedGain ?? "—");
+    const confidence = Number.isFinite(Number(bo.confidence)) ? Number(bo.confidence) : 0;
+    const reasoning = String(bo.reasoning ?? "").trim();
+    const riskProfile = user.userStrategy?.riskProfile ?? "moderate";
+
+    const confidenceAttachmentColor =
+      confidence > 75 ? "good" : confidence >= 50 ? "warning" : "danger";
+
+    const investQuoteLabel = fromAssetRaw && !["USDT", "USDC"].includes(fromAssetRaw)
+      ? fromAssetRaw
+      : fromAssetRaw === "USDC"
+        ? "USDC"
+        : "USDT";
+
+    const placeOrderQuoteAsset =
+      !fromAssetRaw || fromAssetRaw === "USDT" || fromAssetRaw === "USDC"
+        ? fromAssetRaw === "USDC"
+          ? "USDC"
+          : "USDT"
+        : fromAssetRaw;
+
+    const placeOrderPayload = {
+      userId,
+      reportId,
+      asset: assetSymbol,
+      amount: suggestedAmount,
+      quoteAsset: placeOrderQuoteAsset
+    };
+
+    const userName = user.name?.trim() || "there";
+    const tsReadable = new Date().toLocaleString();
+
+    const blocks: unknown[] = [
+      {
+        type: "header",
+        text: {
+          type: "plain_text",
+          text: "📊 Portfolio Analysis — New Opportunity Found"
+        }
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `Hey *${slackEscapeMrkdwn(userName)}*! Your portfolio analysis is complete. Here is the best opportunity based on your current holdings.`
+        }
+      },
+      {
+        type: "section",
+        fields: [
+          { type: "mrkdwn", text: `*Asset*\n*${slackEscapeMrkdwn(assetSymbol)}*` },
+          { type: "mrkdwn", text: `*Action*\n*${slackEscapeMrkdwn(normalizedActionLabel)}*` },
+          { type: "mrkdwn", text: `*Confidence*\n${confidence}%` },
+          { type: "mrkdwn", text: `*Risk Profile*\n${slackEscapeMrkdwn(riskProfile)}` }
+        ]
+      },
+      {
+        type: "section",
+        fields: [
+          {
+            type: "mrkdwn",
+            text: `*Invest*\n${Number.isFinite(suggestedAmount) ? suggestedAmount : "—"} ${investQuoteLabel}`
+          },
+          { type: "mrkdwn", text: `*Hold For*\n${slackEscapeMrkdwn(holdingPeriod)}` },
+          { type: "mrkdwn", text: `*Expected Gain*\n${slackEscapeMrkdwn(expectedGain)}` },
+          { type: "mrkdwn", text: `*Exchange*\nBinance Testnet` }
+        ]
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `🤖 *Why This Pick*\n_${slackEscapeMrkdwn(reasoning).replace(/\n/g, " ") || "—"}_`
+        }
+      },
+      { type: "divider" },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "✅ Place Order" },
+            style: "primary",
+            action_id: "portfolio_place_order",
+            value: JSON.stringify(placeOrderPayload)
+          },
+          {
+            type: "button",
+            text: { type: "plain_text", text: "View Dashboard" },
+            action_id: "portfolio_view_report",
+            value: reportId
+          }
+        ]
+      },
+      {
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: `🕐 ${tsReadable} • Powered by TradeBot AI`
+          }
+        ]
+      }
+    ];
+
+    const response = await slackClient.chat.postMessage({
+      channel: postChannel,
+      text: `TradeBot AI — New portfolio opportunity found for ${assetSymbol}`,
+      attachments: [{ color: confidenceAttachmentColor }],
+      blocks: blocks as never
+    });
+
+    if (!response.ok) {
+      console.error("Portfolio Slack notification failed:", response.error ?? "unknown_error");
+      return;
+    }
+
+    const messageTs = response.ts ?? null;
+    const messageChannelId = response.channel ?? null;
+    if (messageTs && messageChannelId) {
+      await prisma.portfolioReport.update({
+        where: { id: reportId },
+        data: {
+          slackMessageTs: messageTs,
+          slackChannelId: typeof messageChannelId === "string" ? messageChannelId : String(messageChannelId)
+        }
+      });
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("Portfolio Slack notification failed", message);
+  }
+}
+
+function formatScannerPrice(price: number): string {
+  if (!Number.isFinite(price) || price <= 0) return "—";
+  if (price >= 100) return price.toFixed(2);
+  if (price >= 1) return price.toFixed(4);
+  return price.toFixed(8);
+}
+
+export async function sendOpportunityNotification(
+  userId: string,
+  opportunity: OpportunityResult
+): Promise<void> {
+  try {
+    if (!slackClient) {
+      console.log("Slack not configured — skipping opportunity notification");
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, slackChannelId: true, slackUserId: true }
+    });
+    if (!user) {
+      console.log("Opportunity notification: user not found", userId);
+      return;
+    }
+
+    const trimmedChannel = user.slackChannelId?.trim();
+    const trimmedMember = user.slackUserId?.trim();
+    if (!trimmedChannel && !trimmedMember) {
+      console.log("No Slack configuration for user", userId);
+      return;
+    }
+
+    const postChannel =
+      trimmedChannel && trimmedChannel.length > 0 ? trimmedChannel : trimmedMember!;
+
+    const userName = user.name?.trim() || "there";
+    const conf = opportunity.confidence;
+    const confEmoji = conf > 75 ? "🟢" : "🟡";
+    const tsReadable = new Date().toLocaleString();
+
+    const payload = {
+      userId,
+      baseAsset: opportunity.baseAsset,
+      quoteAsset: opportunity.quoteAsset,
+      amount: opportunity.suggestedAmount,
+      currentPrice: opportunity.currentPrice,
+      confidence: opportunity.confidence,
+      reasoning: opportunity.reasoning,
+      holdingPeriod: opportunity.holdingPeriod,
+      expectedGain: opportunity.expectedGain
+    };
+
+    const blocks: unknown[] = [
+      {
+        type: "header",
+        text: {
+          type: "plain_text",
+          text: "⚡ TradeBot AI — Trading Opportunity Detected"
+        }
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `Hey *${slackEscapeMrkdwn(userName)}*! I found a high-confidence trading opportunity for you right now.`
+        }
+      },
+      {
+        type: "section",
+        fields: [
+          {
+            type: "mrkdwn",
+            text: `*Pair*\n*${slackEscapeMrkdwn(opportunity.baseAsset)}/${slackEscapeMrkdwn(opportunity.quoteAsset)}*`
+          },
+          {
+            type: "mrkdwn",
+            text: `*Confidence*\n${confEmoji} *${conf}%*`
+          }
+        ]
+      },
+      {
+        type: "section",
+        fields: [
+          {
+            type: "mrkdwn",
+            text: `*Invest*\n${opportunity.suggestedAmount} ${slackEscapeMrkdwn(opportunity.quoteAsset)}`
+          },
+          { type: "mrkdwn", text: `*Hold For*\n${slackEscapeMrkdwn(opportunity.holdingPeriod)}` },
+          {
+            type: "mrkdwn",
+            text: `*Expected Gain*\n${slackEscapeMrkdwn(opportunity.expectedGain)}`
+          },
+          {
+            type: "mrkdwn",
+            text: `*Current Price*\n${formatScannerPrice(opportunity.currentPrice)}`
+          }
+        ]
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `🤖 *Why this opportunity*\n${slackEscapeMrkdwn(opportunity.reasoning)}`
+        }
+      },
+      { type: "divider" },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Place Order" },
+            style: "primary",
+            action_id: "scanner_place_order",
+            value: JSON.stringify(payload)
+          },
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Skip" },
+            action_id: "scanner_skip",
+            value: userId
+          }
+        ]
+      },
+      {
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: `🕐 ${tsReadable} — This opportunity was validated and is ready to trade. Offer expires in 30 minutes.`
+          }
+        ]
+      }
+    ];
+
+    const response = await slackClient.chat.postMessage({
+      channel: postChannel,
+      text: `TradeBot AI — Opportunity: ${opportunity.baseAsset}/${opportunity.quoteAsset}`,
+      blocks: blocks as never
+    });
+
+    if (response.ok) {
+      recordScannerSlackBase(userId, opportunity.baseAsset);
+      console.log(`Opportunity Slack notification sent for user ${userId}`);
+    } else {
+      console.error("Opportunity Slack notification failed:", response.error ?? "unknown_error");
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("Opportunity Slack notification failed:", message);
   }
 }

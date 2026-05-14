@@ -14,7 +14,7 @@ export function Hero() {
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
           <Badge className="landing-powered-badge">
             <Sparkles size={14} />
-            Powered by Claude AI
+            Powered by AI
           </Badge>
         </motion.div>
 
@@ -35,8 +35,8 @@ export function Hero() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.7, delay: 0.2 }}
         >
-          Connect your Binance account, set your goals, and let Claude AI analyse live markets and recommend trades
-          directly to your Slack. You approve, it executes.
+          Connect a Binance account, set goals, and let AI analyse live markets and recommend trades—with optional
+          delivery to Slack when connected. Approve a signal, and the trade executes.
         </motion.p>
 
         <motion.div
@@ -47,9 +47,6 @@ export function Hero() {
         >
           <Button asChild className="landing-cta-primary">
             <Link href="/trade">Start Trading Free</Link>
-          </Button>
-          <Button variant="outline" className="landing-cta-secondary">
-            Watch How It Works
           </Button>
         </motion.div>
 

@@ -5,28 +5,154 @@ import {
   analysePosition,
   type MonitoringResult
 } from "./monitor";
-import { sendSlackNotification } from "./slack";
+import { generatePortfolioAnalysis } from "./portfolioAnalysis";
+import { findBestOpportunity } from "./opportunityScanner";
+import {
+  sendOpportunityNotification,
+  sendPortfolioNotification,
+  sendSlackNotification
+} from "./slack";
 
-// Testing interval in minutes; change to 30 for production.
-const MONITORING_INTERVAL_MINUTES = 3;
-// Testing mode sends notifications for every decision; change to false for production.
-const NOTIFY_ON_HOLD = true;
+// Position monitoring interval (cron uses minute field; must divide 60 for */N form).
+const MONITORING_INTERVAL_MINUTES = 30;
+// When false, Slack only when shouldNotify; when true, every decision including Hold.
+const NOTIFY_ON_HOLD = false;
+
+// Opportunity scanner — 60 minutes → hourly at :00 (`0 * * * *`).
+const OPPORTUNITY_SCAN_INTERVAL_MINUTES = 60;
+const OPPORTUNITY_SCAN_ENABLED = true;
+
+// Portfolio auto-report — 360 minutes → every 6 hours at :00 (`0 */6 * * *`).
+const PORTFOLIO_REPORT_INTERVAL_MINUTES = 360;
+const PORTFOLIO_REPORT_AUTO_ENABLED = true;
+
+const MONITORING_CRON = `*/${MONITORING_INTERVAL_MINUTES} * * * *`;
+const OPPORTUNITY_CRON =
+  OPPORTUNITY_SCAN_INTERVAL_MINUTES % 60 === 0 && OPPORTUNITY_SCAN_INTERVAL_MINUTES >= 60
+    ? `0 */${OPPORTUNITY_SCAN_INTERVAL_MINUTES / 60} * * *`
+    : `*/${OPPORTUNITY_SCAN_INTERVAL_MINUTES} * * * *`;
+const PORTFOLIO_REPORT_CRON =
+  PORTFOLIO_REPORT_INTERVAL_MINUTES % 60 === 0 && PORTFOLIO_REPORT_INTERVAL_MINUTES >= 60
+    ? `0 */${PORTFOLIO_REPORT_INTERVAL_MINUTES / 60} * * *`
+    : `*/${PORTFOLIO_REPORT_INTERVAL_MINUTES} * * * *`;
 
 type PositionWithUser = Position & { user: User };
 
 export async function startMonitoringScheduler(): Promise<void> {
-  // Cron format: "*/N * * * *" means run every N minutes.
-  const cronExpression = `*/${MONITORING_INTERVAL_MINUTES} * * * *`;
+  console.log("[scheduler] Active configuration:", {
+    MONITORING_INTERVAL_MINUTES,
+    MONITORING_CRON,
+    NOTIFY_ON_HOLD,
+    OPPORTUNITY_SCAN_INTERVAL_MINUTES,
+    OPPORTUNITY_CRON,
+    OPPORTUNITY_SCAN_ENABLED,
+    PORTFOLIO_REPORT_INTERVAL_MINUTES,
+    PORTFOLIO_REPORT_CRON,
+    PORTFOLIO_REPORT_AUTO_ENABLED
+  });
 
-  cron.schedule(cronExpression, async () => {
+  cron.schedule(MONITORING_CRON, async () => {
     await runMonitoringCycle();
   });
 
-  console.log(
-    `Monitoring scheduler started — running every ${MONITORING_INTERVAL_MINUTES} minutes`
-  );
-
   await runMonitoringCycle();
+
+  if (OPPORTUNITY_SCAN_ENABLED) {
+    cron.schedule(OPPORTUNITY_CRON, async () => {
+      await runOpportunityScanCycle();
+    });
+    setTimeout(() => {
+      void runOpportunityScanCycle();
+    }, 60_000);
+    console.log(
+      `[scheduler] Opportunity scanner — every ${OPPORTUNITY_SCAN_INTERVAL_MINUTES} min, cron "${OPPORTUNITY_CRON}" (first run after 60s)`
+    );
+  }
+
+  if (PORTFOLIO_REPORT_AUTO_ENABLED) {
+    cron.schedule(PORTFOLIO_REPORT_CRON, async () => {
+      await runPortfolioReportCycle();
+    });
+    setTimeout(() => {
+      void runPortfolioReportCycle();
+    }, 90_000);
+    console.log(
+      `[scheduler] Portfolio auto-report — every ${PORTFOLIO_REPORT_INTERVAL_MINUTES} min, cron "${PORTFOLIO_REPORT_CRON}" (first run after 90s)`
+    );
+  }
+}
+
+export async function runPortfolioReportCycle(onlyUserId?: string): Promise<void> {
+  const started = new Date();
+  console.log(`Portfolio report auto-cycle started at ${started.toLocaleString()}`);
+
+  const users = await prisma.user.findMany({
+    where: {
+      isOnboarded: true,
+      ...(onlyUserId ? { id: onlyUserId } : {}),
+      exchangeConnection: { is: { isActive: true } }
+    },
+    select: { id: true }
+  });
+
+  let successCount = 0;
+  let failCount = 0;
+
+  for (const u of users) {
+    try {
+      const result = await generatePortfolioAnalysis(u.id);
+      successCount += 1;
+      sendPortfolioNotification(u.id, result.reportId).catch((err) =>
+        console.error("Portfolio Slack notification error:", err)
+      );
+    } catch (error) {
+      failCount += 1;
+      console.error(`Portfolio auto-report failed for user ${u.id}:`, error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+
+  console.log(
+    `Portfolio report auto-cycle completed. Users: ${users.length}, succeeded: ${successCount}, failed: ${failCount}`
+  );
+}
+
+export async function runOpportunityScanCycle(onlyUserId?: string): Promise<void> {
+  const started = new Date();
+  console.log(`Opportunity scan cycle started at ${started.toLocaleString()}`);
+
+  const users = await prisma.user.findMany({
+    where: {
+      isOnboarded: true,
+      ...(onlyUserId ? { id: onlyUserId } : {}),
+      exchangeConnection: { is: { isActive: true } }
+    },
+    select: { id: true, slackChannelId: true, slackUserId: true }
+  });
+
+  const eligible = users.filter((u) => Boolean(u.slackChannelId?.trim() || u.slackUserId?.trim()));
+
+  let notifications = 0;
+
+  for (const u of eligible) {
+    try {
+      const opportunity = await findBestOpportunity(u.id);
+      if (!opportunity) {
+        console.log(`No opportunity found for user ${u.id}`);
+      } else {
+        await sendOpportunityNotification(u.id, opportunity);
+        notifications += 1;
+      }
+    } catch (error) {
+      console.error(`Opportunity scan failed for user ${u.id}:`, error);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+
+  console.log(
+    `Opportunity scan cycle completed. Processed ${eligible.length} users, sent ${notifications} notifications.`
+  );
 }
 
 export async function runMonitoringCycle(): Promise<void> {

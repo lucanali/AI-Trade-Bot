@@ -7,7 +7,7 @@ const features = [
   {
     title: "AI Powered Analysis",
     description:
-      "Claude reads live market data, news, and sentiment across the top 20 liquid assets every 30 minutes.",
+      "AI reads live market data, news, and sentiment across the top 20 liquid assets every 30 minutes.",
     icon: Bot
   },
   {
@@ -17,17 +17,19 @@ const features = [
   },
   {
     title: "Bank Level Security",
-    description: "Your API keys are encrypted with AES-256. We request trade permissions only - withdrawals are never enabled.",
+    description:
+      "API keys are encrypted with AES-256. Only trade permissions are requested—withdrawals are never enabled.",
     icon: ShieldCheck
   },
   {
     title: "Real Exchange Integration",
-    description: "Trades execute directly inside your Binance account. We never hold your funds.",
+    description: "Trades execute directly inside the Binance account. Funds are never held in custody by TradeBot.",
     icon: Wallet
   },
   {
     title: "Full Audit Trail",
-    description: "Every action the bot takes is logged with a timestamp, Claude's reasoning, and the outcome. Nothing hidden.",
+    description:
+      "Every action the bot takes is logged with a timestamp, AI reasoning, and the outcome. Nothing hidden.",
     icon: FileSearch
   },
   {

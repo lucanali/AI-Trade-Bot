@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, Fragment, useState } from "react";
 import { ArrowRight, Check, Eye, EyeOff, Loader2, Lock, Mail, Shield, Zap } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Button } from "../../components/ui/button";
 import { useAuth } from "../../lib/context/AuthContext";
 import { apiCall } from "../../lib/api";
+
+/** Login is two steps: authenticate, then land on the dashboard (or onboarding first if needed). */
+const LOGIN_FLOW_STEPS = ["Sign in", "Dashboard"] as const;
 
 export default function LoginPage() {
   const router = useRouter();
@@ -65,37 +68,47 @@ export default function LoginPage() {
       <div className="auth-overlay" />
       <div className="auth-grid" />
       <div className="auth-wrap">
-        <header className="hero">
-          <h1>TradeBot AI</h1>
-          <p>Securely connect your account and continue deploying automated strategies.</p>
-        </header>
-        <div className="steps">
-          <div className="step-item">
-            <span className="step-dot is-active">
-              <Check size={11} />
-            </span>
-            <span className="step-label">Account</span>
+        <nav className="steps" aria-label="Sign-in progress">
+          <div className="steps-inner">
+            {LOGIN_FLOW_STEPS.map((label, index) => {
+              const isActive = index === 0;
+              return (
+                <Fragment key={label}>
+                  <div className="step-cluster">
+                    <span className={`step-dot ${isActive ? "is-active" : ""}`}>
+                      {isActive ? <Check size={12} /> : index + 1}
+                    </span>
+                    <span className="step-label">{label}</span>
+                  </div>
+                  {index < LOGIN_FLOW_STEPS.length - 1 ? <div className="step-line" aria-hidden /> : null}
+                </Fragment>
+              );
+            })}
           </div>
-        </div>
-        <div className="panel-layout">
+        </nav>
+
+        <div className="auth-panel">
           <Card className="auth-card">
             <CardHeader>
-              <div className="auth-logo">
-                <Zap size={16} color="#9db7ff" />
-                <span>Sign In</span>
-              </div>
-              <div className="auth-heading">
+              <div className="auth-card-head">
                 <CardTitle>Access your account</CardTitle>
+                <div className="auth-signin-row">
+                  <Zap size={16} color="#9db7ff" aria-hidden />
+                  <span className="auth-signin-label">Sign in</span>
+                </div>
                 <CardDescription>Use your credentials to continue to your dashboard.</CardDescription>
               </div>
-              <div className="auth-divider" />
+              <div className="divider" />
             </CardHeader>
             <CardContent>
               <form onSubmit={onSubmit} className="auth-form">
+                {error ? <div className="error-banner">{error}</div> : null}
                 <div className="field">
                   <label>Email address</label>
                   <div className="input-wrap">
-                    <Mail size={15} className="input-icon" />
+                    <span className="input-rail" aria-hidden>
+                      <Mail size={17} strokeWidth={2} />
+                    </span>
                     <input
                       type="email"
                       placeholder="you@example.com"
@@ -108,7 +121,9 @@ export default function LoginPage() {
                 <div className="field">
                   <label>Password</label>
                   <div className="input-wrap">
-                    <Lock size={15} className="input-icon" />
+                    <span className="input-rail" aria-hidden>
+                      <Lock size={17} strokeWidth={2} />
+                    </span>
                     <input
                       type={showPassword ? "text" : "password"}
                       placeholder="Enter your password"
@@ -116,9 +131,16 @@ export default function LoginPage() {
                       value={form.password}
                       onChange={(e) => setForm((prev) => ({ ...prev, password: e.target.value }))}
                     />
-                    <button type="button" className="toggle" onClick={() => setShowPassword((prev) => !prev)}>
-                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
+                    <span className="input-suffix">
+                      <button
+                        type="button"
+                        className="toggle"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowPassword((prev) => !prev)}
+                      >
+                        {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </span>
                   </div>
                   <div className="forgot">
                     <a href="#">Forgot password</a>
@@ -129,133 +151,401 @@ export default function LoginPage() {
                   Your API and account data are encrypted end-to-end.
                 </div>
                 <div className="action-row">
-                  <Link href="/signup" className="skip-link">
-                    Create account
-                  </Link>
+                  <Button variant="outline" type="button" asChild className="auth-secondary-btn">
+                    <Link href="/signup">Create account</Link>
+                  </Button>
                   <Button type="submit" className="submit-btn" disabled={loading}>
                     <span className="submit-inner">
+                      {loading ? <Loader2 size={16} className="spin" /> : <ArrowRight size={16} />}
                       Continue
-                      {loading ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
                     </span>
                   </Button>
                 </div>
               </form>
-              {error ? <div className="error-banner">{error}</div> : null}
             </CardContent>
           </Card>
-          <aside className="status-card">
-            <p className="status-title">Connection Status</p>
-            <div className="status-row">
-              <span>Account Login</span>
-              <span className="status-pill online">Online</span>
-            </div>
-          </aside>
         </div>
       </div>
       <style jsx>{`
-        .auth-page { min-height: calc(100vh - 84px); background: #060c1a; display: flex; align-items: center; justify-content: center; padding: 32px 20px; position: relative; overflow: hidden; }
-        .auth-overlay { position: absolute; inset: 0; background: radial-gradient(circle at top, rgba(34,75,154,0.22) 0%, rgba(6,12,26,0.96) 56%, rgba(6,12,26,1) 100%); }
-        .auth-grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(148,163,184,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.07) 1px, transparent 1px); background-size: 56px 56px; opacity: .15; }
-        .auth-wrap { position: relative; width: min(980px, 100%); display: flex; flex-direction: column; align-items: center; gap: 22px; z-index: 1; }
-        .hero h1 { margin: 0; color: #dbeafe; font-size: 46px; font-weight: 700; letter-spacing: -0.04em; text-align: center; }
-        .hero p { margin: 12px 0 0; color: #94a3b8; font-size: 15px; text-align: center; max-width: 620px; }
-        .steps { width: min(680px, 100%); display: flex; align-items: center; justify-content: center; margin-top: 4px; }
-        .step-item { display: flex; align-items: center; color: #8b9fbd; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
-        .step-dot { width: 24px; height: 24px; border-radius: 999px; border: 1px solid #31445f; background: #16253f; color: #8ea7cb; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; }
-        .step-dot.is-active { background: linear-gradient(135deg, #9db7ff, #6f8ccf); color: #05112b; border-color: transparent; }
-        .step-label { margin: 0 0 0 8px; }
-        .panel-layout { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: stretch; }
-        .auth-card { border-radius: 12px; border: 1px solid #22314b; background: rgba(10, 19, 38, 0.9); backdrop-filter: blur(4px); }
-        :global(.auth-card .ui-card-header) { padding: 28px 30px 0; }
-        :global(.auth-card .ui-card-content) { padding: 24px 30px 28px; }
-        .auth-logo { display: flex; align-items: center; gap: 8px; color: #dbeafe; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 12px; }
-        .auth-heading { margin-top: 10px; }
-        :global(.auth-heading .ui-card-title) { color: #eef2ff; font-size: 31px; font-weight: 600; line-height: 1.15; }
-        :global(.auth-heading .ui-card-description) { color: #94a3b8; font-size: 14px; margin-top: 6px; }
-        .auth-divider { margin-top: 16px; height: 1px; background: #22314b; }
-        .auth-form { display: flex; flex-direction: column; gap: 14px; }
-        .field label { display: block; color: #cbd5e1; font-size: 13px; margin-bottom: 6px; }
-        .input-wrap {
-          position: relative;
+        .auth-page {
+          min-height: calc(100vh - 84px);
+          background: #060c1a;
           display: flex;
           align-items: center;
-          border-radius: 10px;
-          border: 1px solid #243651;
-          background: linear-gradient(180deg, #030a1a 0%, #020817 100%);
-          box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.08), 0 10px 24px rgba(2, 6, 18, 0.36);
-          transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+          justify-content: center;
+          padding: 32px 20px;
+          position: relative;
+          overflow: hidden;
         }
-        .input-wrap:hover { border-color: #334d73; }
-        .input-wrap:focus-within {
-          border-color: #8dafff;
-          box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.16), 0 0 0 3px rgba(141,175,255,.20), 0 12px 30px rgba(2, 6, 18, 0.45);
-          transform: translateY(-1px);
+        .auth-overlay {
+          position: absolute;
+          inset: 0;
+          background: radial-gradient(circle at top, rgba(34, 75, 154, 0.22) 0%, rgba(6, 12, 26, 0.96) 56%, rgba(6, 12, 26, 1) 100%);
+          pointer-events: none;
         }
-        .input-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #7d94b8; pointer-events: none; transition: color .2s ease; }
-        .input-wrap:focus-within .input-icon { color: #a6bcdf; }
-        .input {
+        .auth-grid {
+          position: absolute;
+          inset: 0;
+          background-image: linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+          background-size: 56px 56px;
+          opacity: 0.15;
+        }
+        .auth-wrap {
+          position: relative;
+          z-index: 1;
+          width: min(580px, 100%);
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 22px;
+          margin: 0 auto;
+        }
+        .steps {
           width: 100%;
-          height: 46px;
-          border-radius: 10px;
+          margin: 0;
+          padding: 6px 0 10px;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: thin;
+        }
+        .steps-inner {
+          display: flex;
+          flex-direction: row;
+          flex-wrap: nowrap;
+          align-items: center;
+          justify-content: center;
+          gap: 0;
+          width: max-content;
+          min-width: 100%;
+          margin: 0 auto;
+        }
+        .step-cluster {
+          display: flex;
+          flex-direction: row;
+          align-items: center;
+          gap: 6px;
+          flex: 0 0 auto;
+          color: #8b9fbd;
+          font-size: 10px;
+          text-transform: uppercase;
+          letter-spacing: 0.07em;
+        }
+        .step-dot {
+          width: 24px;
+          height: 24px;
+          border-radius: 999px;
+          border: 1px solid #31445f;
+          background: #16253f;
+          color: #8ea7cb;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 11px;
+          font-weight: 600;
+          flex-shrink: 0;
+        }
+        .step-dot.is-active {
+          background: linear-gradient(135deg, #9db7ff, #6f8ccf);
+          color: #05112b;
+          border-color: transparent;
+        }
+        .step-label {
+          white-space: nowrap;
+          margin: 0;
+        }
+        .step-line {
+          flex: 1 1 14px;
+          min-width: 8px;
+          max-width: 40px;
+          height: 1px;
+          background: #2a3a53;
+          align-self: center;
+          flex-shrink: 1;
+        }
+        .auth-panel {
+          width: 100%;
+        }
+        .auth-card {
+          border-radius: 14px;
+          border: 1px solid rgba(142, 171, 243, 0.22);
+          background: rgba(10, 19, 38, 0.92);
+          backdrop-filter: blur(10px);
+          box-shadow: 0 22px 56px rgba(2, 6, 18, 0.55), inset 0 1px 0 rgba(148, 163, 184, 0.1);
+        }
+        :global(.auth-card .ui-card-header) {
+          padding: 28px 30px 0;
+        }
+        :global(.auth-card .ui-card-content) {
+          padding: 24px 30px 28px;
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .auth-card-head {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          text-align: center;
+          width: 100%;
+          gap: 0;
+        }
+        :global(.auth-card-head .ui-card-title) {
+          margin: 0;
+          width: 100%;
+          text-align: center;
+          color: #f8fafc;
+          font-size: clamp(1.35rem, 4.2vw, 1.85rem);
+          font-weight: 700;
+          line-height: 1.12;
+          letter-spacing: 0.02em;
+          text-transform: uppercase;
+        }
+        .auth-signin-row {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          margin-top: 10px;
+          color: #dbeafe;
+        }
+        .auth-signin-label {
+          font-size: 12px;
+          font-weight: 600;
+          letter-spacing: 0.12em;
+          text-transform: uppercase;
+          color: #e2e8f0;
+        }
+        :global(.auth-card-head .ui-card-description) {
+          margin: 8px auto 0;
+          width: 100%;
+          max-width: 36ch;
+          text-align: center;
+          color: #94a3b8;
+          font-size: 13px;
+          line-height: 1.45;
+          font-weight: 400;
+        }
+        .divider {
+          margin-top: 16px;
+          height: 1px;
+          background: #22314b;
+        }
+        .auth-form {
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+        .field label {
+          display: block;
+          color: #e8ecf4;
+          font-size: 13px;
+          font-weight: 600;
+          margin-bottom: 7px;
+          letter-spacing: 0.01em;
+        }
+        .input-wrap {
+          display: flex;
+          align-items: stretch;
+          min-height: 50px;
+          border-radius: 11px;
+          border: 1px solid rgba(100, 130, 180, 0.45);
+          background: linear-gradient(180deg, rgba(15, 28, 52, 0.98) 0%, rgba(8, 16, 32, 0.99) 100%);
+          box-shadow: inset 0 1px 0 rgba(200, 210, 230, 0.06), 0 8px 20px rgba(2, 6, 18, 0.42);
+          transition: border-color 0.2s ease, box-shadow 0.2s ease;
+          overflow: hidden;
+        }
+        .input-wrap:hover {
+          border-color: rgba(130, 160, 210, 0.55);
+        }
+        .input-wrap:focus-within {
+          border-color: #8eb8ff;
+          box-shadow: inset 0 1px 0 rgba(200, 210, 230, 0.1), 0 0 0 3px rgba(100, 155, 255, 0.22), 0 10px 28px rgba(2, 6, 18, 0.5);
+        }
+        .input-rail {
+          flex: 0 0 50px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: rgba(6, 14, 34, 0.65);
+          border-right: 1px solid rgba(120, 150, 200, 0.25);
+          color: #9bb6e8;
+        }
+        .input-rail :global(svg) {
+          flex-shrink: 0;
+          color: inherit;
+          opacity: 1;
+        }
+        .input-wrap:focus-within .input-rail {
+          color: #c8d9fc;
+          background: rgba(12, 28, 58, 0.75);
+          border-right-color: rgba(150, 185, 240, 0.35);
+        }
+        .input {
+          flex: 1 1 auto;
+          min-width: 0;
+          height: auto;
+          min-height: 50px;
           border: none;
           background: transparent;
-          color: #e2e8f0;
-          padding: 0 56px 0 44px;
+          color: #f8fafc;
+          padding: 0 14px;
           outline: none;
           font-size: 15px;
           font-weight: 500;
         }
-        .input::placeholder { color: #637895; font-weight: 400; }
+        .input::placeholder {
+          color: #8b9db8;
+          font-weight: 400;
+        }
+        .input-suffix {
+          flex-shrink: 0;
+          display: flex;
+          align-items: center;
+          padding: 0 10px 0 4px;
+        }
         .toggle {
-          position: absolute;
-          right: 16px;
-          top: 0;
-          bottom: 0;
-          margin: auto 0;
-          width: 28px;
-          height: 28px;
+          width: 36px;
+          height: 36px;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          color: #7f95b8;
-          background: rgba(15, 28, 53, 0.6);
-          border: 1px solid rgba(66, 94, 135, 0.4);
-          border-radius: 999px;
+          color: #b8ccef;
+          background: rgba(25, 42, 72, 0.75);
+          border: 1px solid rgba(120, 155, 210, 0.4);
+          border-radius: 10px;
           cursor: pointer;
           padding: 0;
-          transition: all .2s ease;
+          transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
         }
-        .toggle:hover { color: #c1d2ee; background: rgba(30, 52, 87, 0.72); border-color: rgba(105, 140, 190, 0.5); }
-        .forgot { text-align: right; margin-top: 8px; font-size: 12px; }
-        .forgot a { color: #90a8cf; text-decoration: none; }
-        .forgot a:hover { color: #c1d3f2; }
-        .notice { margin-top: 4px; border: 1px solid #2a3f60; border-radius: 2px; background: #122540; color: #a8b8d6; font-size: 12px; padding: 10px 12px; display: flex; gap: 8px; align-items: center; }
-        .action-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
-        .skip-link { height: 40px; min-width: 130px; border: 1px solid #314963; border-radius: 2px; color: #bfd0f0; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; background: #13233d; }
-        .skip-link:hover { background: #1a2f50; }
-        :global(.submit-btn) { height: 40px; min-width: 180px; border-radius: 2px; background: linear-gradient(90deg, #93b5ff, #8eabf3); color: #05112b; border: none; padding: 0 18px; }
-        :global(.submit-btn:hover) { background: linear-gradient(90deg, #a4c0ff, #9ab5f6); }
-        .submit-inner { display: inline-flex; align-items: center; gap: 8px; }
-        .error-banner { margin-top: 14px; border: 1px solid rgba(239,68,68,.5); border-radius: 2px; padding: 10px 12px; background: rgba(239,68,68,.12); color: #fca5a5; font-size: 13px; }
-        .status-card { border: 1px solid #22314b; border-radius: 12px; background: rgba(8, 17, 35, 0.85); padding: 16px; }
-        .status-title { margin: 0 0 12px; color: #e2e8f0; text-transform: uppercase; letter-spacing: .12em; font-size: 11px; border-bottom: 1px solid #243651; padding-bottom: 10px; }
-        .status-row { display: flex; align-items: center; justify-content: space-between; color: #c5d2eb; font-size: 13px; padding: 12px 0; border-bottom: 1px solid #1e2e48; }
-        .status-row:last-child { border-bottom: none; }
-        .status-pill { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
-        .online { color: #22c55e; }
-        @media (max-width: 900px) {
-          .panel-layout { grid-template-columns: 1fr; }
-          .status-card { max-width: 560px; width: 100%; }
+        .toggle:hover {
+          color: #f1f5ff;
+          background: rgba(40, 65, 110, 0.85);
+          border-color: rgba(160, 195, 255, 0.55);
         }
-        @media (max-width: 760px) {
-          .hero h1 { font-size: 36px; }
-          .steps { overflow-x: auto; justify-content: flex-start; padding-bottom: 4px; }
+        .forgot {
+          text-align: right;
+          margin-top: 8px;
+          font-size: 12px;
+        }
+        .forgot a {
+          color: #9bb8e8;
+          font-weight: 500;
+          text-decoration: none;
+        }
+        .forgot a:hover {
+          color: #d4e2ff;
+          text-decoration: underline;
+        }
+        .notice {
+          margin-top: 4px;
+          border: 1px solid rgba(100, 140, 200, 0.35);
+          border-radius: 10px;
+          background: rgba(12, 28, 58, 0.65);
+          color: #c9d6ee;
+          font-size: 12px;
+          line-height: 1.45;
+          padding: 11px 13px;
+          display: flex;
+          gap: 10px;
+          align-items: flex-start;
+        }
+        .notice :global(svg) {
+          flex-shrink: 0;
+          margin-top: 1px;
+          color: #8eb8ff;
+        }
+        .action-row {
+          display: flex;
+          align-items: stretch;
+          justify-content: space-between;
+          gap: 12px;
+          margin-top: 8px;
+          flex-wrap: wrap;
+        }
+        :global(.auth-secondary-btn) {
+          flex: 1 1 140px;
+          min-height: 44px;
+          min-width: 0;
+          border-radius: 10px !important;
+          border-width: 1px !important;
+          border-color: rgba(140, 175, 235, 0.55) !important;
+          background: rgba(19, 35, 61, 0.92) !important;
+          color: #e8f0ff !important;
+          font-weight: 600 !important;
+          font-size: 14px !important;
+          text-decoration: none !important;
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        }
+        :global(.auth-secondary-btn:hover) {
+          background: rgba(28, 48, 82, 0.98) !important;
+          border-color: rgba(170, 200, 255, 0.65) !important;
+          color: #ffffff !important;
+        }
+        :global(.submit-btn) {
+          min-height: 44px;
+          min-width: 180px;
+          flex: 1 1 180px;
+          border-radius: 10px !important;
+          background: linear-gradient(90deg, #93b5ff, #8eabf3) !important;
+          color: #05112b !important;
+          border: none !important;
+          font-weight: 600 !important;
+          padding: 0 20px !important;
+        }
+        :global(.submit-btn:hover:not(:disabled)) {
+          background: linear-gradient(90deg, #a4c0ff, #9ab5f6) !important;
+        }
+        .submit-inner {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .error-banner {
+          border: 1px solid rgba(248, 113, 113, 0.55);
+          border-radius: 8px;
+          padding: 10px 12px;
+          background: rgba(185, 28, 28, 0.16);
+          color: #fecaca;
+          font-size: 13px;
+        }
+        .spin {
+          animation: spin 1s linear infinite;
+        }
+        @media (max-width: 480px) {
+          .step-cluster {
+            font-size: 9px;
+            letter-spacing: 0.05em;
+          }
+          .step-line {
+            max-width: 28px;
+            min-width: 6px;
+          }
         }
         @media (max-width: 560px) {
-          :global(.auth-card .ui-card-header) { padding: 24px 20px 0; }
-          :global(.auth-card .ui-card-content) { padding: 20px; }
-          .action-row { flex-direction: column; align-items: stretch; }
-          :global(.submit-btn), .skip-link { width: 100%; }
+          :global(.auth-card .ui-card-header) {
+            padding: 24px 20px 0;
+          }
+          :global(.auth-card .ui-card-content) {
+            padding: 20px;
+          }
+          .action-row {
+            flex-direction: column;
+            align-items: stretch;
+          }
+          :global(.submit-btn),
+          :global(.auth-secondary-btn) {
+            width: 100%;
+            flex-basis: auto;
+          }
+        }
+        @keyframes spin {
+          from {
+            transform: rotate(0);
+          }
+          to {
+            transform: rotate(360deg);
+          }
         }
       `}</style>
     </main>
