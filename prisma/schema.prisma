@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String              @id @default(cuid())
+  name             String
+  email            String              @unique
+  passwordHash     String
+  isEmailVerified  Boolean             @default(false)
+  isOnboarded      Boolean             @default(false)
+  slackUserId      String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  exchangeConnection ExchangeConnection?
+  userStrategy     UserStrategy?
+  positions        Position[]
+  trades           Trade[]
+}
+
+model ExchangeConnection {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  exchangeName       String   @default("binance")
+  encryptedApiKey    String
+  encryptedApiSecret String
+  isTestnet          Boolean  @default(true)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserStrategy {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  riskProfile     String   @default("moderate")
+  maxLossPct      Float    @default(15)
+  profitTargetPct Float    @default(20)
+  timeHorizon     String   @default("few_days")
+  excludedAssets  Json     @default("[]")
+  maxPerTrade     Float    @default(100)
+  stopLossFloor   Float    @default(0)
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Position {
+  id                String    @id @default(cuid())
+  userId            String
+  asset             String
+  symbol            String
+  entryPrice        Float
+  quantity          Float
+  amountSpent       Float
+  quoteAsset        String
+  /// Position lifecycle state machine:
+  /// open: initial state, actively monitored
+  /// pending_sell: Slack sell recommendation sent, awaiting user response (monitoring skips)
+  /// closed: sell executed successfully, terminal state
+  /// sell_declined: user tapped No, transitions back to open
+  /// expired: no response in timeout window, transitions back to open
+  status            String    @default("open")
+  isOpen            Boolean   @default(true)
+  slackMessageTs    String?
+  slackChannelId    String?
+  pendingSellReason String?
+  lastMonitoredAt   DateTime?
+  monitoringNotes   String?
+  entryReasoning    String
+  entryConfidence   Int
+  riskProfileUsed   String
+  maxLossPctUsed    Float
+  profitTargetPctUsed Float
+  timeHorizonUsed   String
+  openedAt          DateTime  @default(now())
+  closedAt          DateTime?
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trades            Trade[]
+
+  @@index([status])
+}
+
+model Trade {
+  id         String    @id @default(cuid())
+  userId     String
+  positionId String?
+  action     String
+  asset      String
+  symbol     String
+  amountUsdt Float
+  price      Float
+  quantity   Float
+  orderId    String
+  reasoning  String
+  confidence Int
+  executedAt DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  position   Position? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+}
