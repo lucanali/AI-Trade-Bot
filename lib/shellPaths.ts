@@ -1,6 +1,6 @@
 /**
  * Routes that render the in-page topbar instead of the marketing Navbar.
- * Used for top spacing on `app-content` and for hiding the marketing Navbar.
+ * Used to hide the fixed marketing Navbar on dashboard-style shells.
  */
 export function isDashboardShellPath(pathname: string | null): boolean {
   if (!pathname) return false;

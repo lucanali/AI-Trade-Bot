@@ -130,6 +130,12 @@ function PortfolioPageContent() {
     [lastGenerated]
   );
 
+  const userInitial = useMemo(() => {
+    const n = user?.name?.trim();
+    if (!n) return "T";
+    return n.slice(0, 1).toUpperCase();
+  }, [user?.name]);
+
   const placeOrder = (best: PortfolioBestOpportunity) => {
     const fromAssetRaw = (best as PortfolioBestOpportunity & { fromAsset?: string }).fromAsset;
     const toAssetRaw =
@@ -197,10 +203,17 @@ function PortfolioPageContent() {
               </div>
             </div>
             <div className="pro-topbar-right">
-              <button type="button" className="pro-user-pill" onClick={logout}>
-                <LogOut size={14} />
-                <span>Logout</span>
-              </button>
+              <div className="pro-user-cluster">
+                <div className="pro-user-strip" title="Signed in">
+                  <span className="pro-user-avatar" aria-hidden>
+                    {userInitial}
+                  </span>
+                  <span className="pro-user-name">{user?.name ?? "Trader"}</span>
+                </div>
+                <button type="button" className="pro-signout-btn" onClick={logout} aria-label="Log out">
+                  <LogOut size={16} strokeWidth={2} aria-hidden />
+                </button>
+              </div>
             </div>
           </section>
         </div>

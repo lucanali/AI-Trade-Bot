@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { ArrowUpRight, ArrowDownRight, Activity, Bot, Zap, LogOut, SlidersHorizontal } from "lucide-react";
 import { ProtectedRoute } from "../../components/auth/ProtectedRoute";
@@ -90,6 +90,12 @@ export default function MarketsPage() {
     return prices[asset] ?? null;
   };
 
+  const userInitial = useMemo(() => {
+    const n = user?.name?.trim();
+    if (!n) return "T";
+    return n.slice(0, 1).toUpperCase();
+  }, [user?.name]);
+
   const totalValue = balances.reduce((sum, b) => {
     const price = getPrice(b.asset);
     return sum + (price ? b.total * price : 0);
@@ -146,16 +152,22 @@ export default function MarketsPage() {
             </nav>
           </div>
           <div className="pro-topbar-right">
-            <span className="pro-user-pill">
-              <span>{user?.name ?? "Trader"}</span>
-            </span>
-            <Link href="/trade" className="pro-user-pill">
-              <SlidersHorizontal size={14} />
-              <span>Trade</span>
+            <Link href="/trade" className="pro-desk-link" aria-label="Open trade desk">
+              <SlidersHorizontal size={15} strokeWidth={2} aria-hidden />
+              <span className="pro-desk-link-label">Trade desk</span>
             </Link>
-            <button type="button" className="pro-user-pill" onClick={logout}>
-              <LogOut size={14} />
-            </button>
+            <span className="pro-topbar-divider" aria-hidden />
+            <div className="pro-user-cluster">
+              <div className="pro-user-strip" title="Signed in">
+                <span className="pro-user-avatar" aria-hidden>
+                  {userInitial}
+                </span>
+                <span className="pro-user-name">{user?.name ?? "Trader"}</span>
+              </div>
+              <button type="button" className="pro-signout-btn" onClick={logout} aria-label="Log out">
+                <LogOut size={16} strokeWidth={2} aria-hidden />
+              </button>
+            </div>
           </div>
         </header>
 

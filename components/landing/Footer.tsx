@@ -25,22 +25,22 @@ export function Footer() {
         <div>
           <h4>Product</h4>
           <Link href="/trade">Dashboard</Link>
-          <Link href="#features">Features</Link>
-          <Link href="#faq">FAQ</Link>
-          <Link href="#">Changelog</Link>
+          <Link href="/features">Features</Link>
+          <Link href="/faq">FAQ</Link>
+          <Link href="/changelog">Changelog</Link>
         </div>
         <div>
           <h4>Resources</h4>
-          <Link href="#">Documentation</Link>
-          <Link href="#">API Reference</Link>
-          <Link href="#">Status</Link>
-          <Link href="#">Support</Link>
+          <Link href="/docs">Documentation</Link>
+          <Link href="/api-reference">API Reference</Link>
+          <Link href="/status">Status</Link>
+          <Link href="/support">Support</Link>
         </div>
         <div>
           <h4>Legal</h4>
-          <Link href="#">Privacy Policy</Link>
-          <Link href="#">Terms of Service</Link>
-          <Link href="#">Cookie Policy</Link>
+          <Link href="/legal/privacy">Privacy Policy</Link>
+          <Link href="/legal/terms">Terms of Service</Link>
+          <Link href="/legal/cookies">Cookie Policy</Link>
         </div>
       </div>
       <div className="landing-footer-bottom">

@@ -168,12 +168,12 @@ export default function LoginPage() {
       </div>
       <style jsx>{`
         .auth-page {
-          min-height: calc(100vh - 84px);
+          min-height: 100dvh;
           background: #060c1a;
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 32px 20px;
+          padding: calc(72px + 32px) 20px 32px;
           position: relative;
           overflow: hidden;
         }

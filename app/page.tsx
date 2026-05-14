@@ -4,7 +4,6 @@ import { FinalCTA } from "../components/landing/FinalCTA";
 import { Footer } from "../components/landing/Footer";
 import { Hero } from "../components/landing/Hero";
 import { HowItWorks } from "../components/landing/HowItWorks";
-import { SlackDemo } from "../components/landing/SlackDemo";
 import { StrategyPreview } from "../components/landing/StrategyPreview";
 
 export default function HomePage() {
@@ -13,7 +12,6 @@ export default function HomePage() {
       <Hero />
       <HowItWorks />
       <Features />
-      <SlackDemo />
       <StrategyPreview />
       <FAQ />
       <FinalCTA />

@@ -130,7 +130,7 @@ export default function SignupPage() {
               <div className="signup-card-head">
                 <CardTitle>Create account</CardTitle>
                 <div className="signup-onboarding-row">
-                  <Zap size={14} color="#9db7ff" aria-hidden />
+                  <Zap size={20} color="#9db7ff" aria-hidden />
                   <span className="signup-onboarding-label">Onboarding</span>
                 </div>
                 <CardDescription>Set up account details before connecting your exchange.</CardDescription>
@@ -246,24 +246,24 @@ export default function SignupPage() {
         .signup-page {
           box-sizing: border-box;
           width: 100%;
-          min-height: calc(100dvh - 72px);
+          min-height: 100dvh;
           background: #060c1a;
           display: flex;
           flex-direction: column;
-          justify-content: center;
           align-items: center;
-          padding: 14px 18px;
+          justify-content: center;
+          padding: calc(72px + 32px) 20px 32px;
           position: relative;
           overflow-x: hidden;
           overflow-y: auto;
         }
         .signup-overlay { position: absolute; inset: 0; background: radial-gradient(circle at top, rgba(34,75,154,0.22) 0%, rgba(6,12,26,0.96) 56%, rgba(6,12,26,1) 100%); pointer-events: none; }
         .signup-grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(148,163,184,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.07) 1px, transparent 1px); background-size: 56px 56px; opacity: .15; }
-        .signup-wrap { position: relative; z-index: 1; width: min(580px, 100%); display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin: 0 auto; }
+        .signup-wrap { position: relative; z-index: 1; width: min(580px, 100%); display: flex; flex-direction: column; align-items: stretch; gap: 22px; margin: 0 auto; }
         .steps {
           width: 100%;
           margin: 0;
-          padding: 4px 0 6px;
+          padding: 100px 0 50px;
           overflow-x: auto;
           -webkit-overflow-scrolling: touch;
           scrollbar-width: thin;
@@ -327,8 +327,8 @@ export default function SignupPage() {
           backdrop-filter: blur(10px);
           box-shadow: 0 22px 56px rgba(2, 6, 18, 0.55), inset 0 1px 0 rgba(148, 163, 184, 0.1);
         }
-        :global(.signup-card .ui-card-header) { padding: 20px 24px 0; }
-        :global(.signup-card .ui-card-content) { padding: 18px 24px 22px; display: flex; flex-direction: column; gap: 10px; }
+        :global(.signup-card .ui-card-header) { padding: 28px 30px 0; }
+        :global(.signup-card .ui-card-content) { padding: 24px 30px 28px; display: flex; flex-direction: column; gap: 12px; }
         .signup-card-head {
           display: flex;
           flex-direction: column;
@@ -352,28 +352,28 @@ export default function SignupPage() {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 6px;
-          margin-top: 5px;
+          gap: 8px;
+          margin-top: 10px;
           color: #dbeafe;
         }
         .signup-onboarding-label {
-          font-size: 11px;
+          font-size: 12px;
           font-weight: 600;
           letter-spacing: 0.12em;
           text-transform: uppercase;
           color: #e2e8f0;
         }
         :global(.signup-card-head .ui-card-description) {
-          margin: 5px auto 0;
+          margin: 8px auto 0;
           width: 100%;
           max-width: 36ch;
           text-align: center;
           color: #94a3b8;
-          font-size: 12px;
-          line-height: 1.35;
+          font-size: 18px;
+          line-height: 1.45;
           font-weight: 400;
         }
-        .divider { margin-top: 10px; height: 1px; background: #22314b; }
+        .divider { margin-top: 16px; height: 1px; background: #22314b; }
         .form { display: flex; flex-direction: column; gap: 9px; }
         .field label { display: block; color: #e8ecf4; font-size: 12px; font-weight: 600; margin-bottom: 4px; letter-spacing: 0.01em; }
         .input-wrap {

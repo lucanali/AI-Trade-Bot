@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { usePathname } from "next/navigation";
-import { Menu, X, Zap } from "lucide-react";
+import { LogOut, Menu, X, Zap } from "lucide-react";
 import { Button } from "../ui/button";
 import { NavigationMenu, NavigationMenuItem, NavigationMenuLink, NavigationMenuList } from "../ui/navigation-menu";
 import { useAuth } from "../../lib/context/AuthContext";
@@ -12,15 +12,16 @@ import { isDashboardShellPath } from "../../lib/shellPaths";
 export function Navbar() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, logout } = useAuth();
   if (isDashboardShellPath(pathname)) return null;
   const isHome = pathname === "/";
 
   const navItems = [
-    { label: "Features", href: isHome ? "#features" : "/#features" },
+    { label: "Features", href: isHome ? "#features" : "/features" },
     ...(isAuthenticated ? [{ label: "Portfolio", href: "/portfolio" }] : []),
+    { label: "Slack preview", href: "/slack-preview" },
     { label: "How It Works", href: isHome ? "#how-it-works" : "/#how-it-works" },
-    { label: "FAQ", href: isHome ? "#faq" : "/#faq" }
+    { label: "FAQ", href: isHome ? "#faq" : "/faq" }
   ];
   const isTradePage = pathname === "/trade";
   const launchHref = isAuthenticated ? "/trade" : "/signup";
@@ -66,6 +67,12 @@ export function Navbar() {
           <Button asChild className={`landing-launch-btn ${isTradePage ? "landing-launch-btn-active" : ""}`}>
             <Link href={launchHref}>{isTradePage ? "Dashboard" : launchLabel}</Link>
           </Button>
+          {isAuthenticated ? (
+            <button type="button" className="landing-logout-btn" onClick={() => void logout()} aria-label="Log out">
+              <LogOut size={15} strokeWidth={2} aria-hidden />
+              <span className="landing-logout-label">Log out</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="landing-mobile-toggle"
@@ -94,6 +101,18 @@ export function Navbar() {
               {item.label}
             </Link>
           ))}
+          {isAuthenticated ? (
+            <button
+              type="button"
+              className="landing-mobile-link landing-mobile-logout"
+              onClick={() => {
+                setOpen(false);
+                void logout();
+              }}
+            >
+              Log out
+            </button>
+          ) : null}
         </div>
       ) : null}
     </header>

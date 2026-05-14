@@ -70,7 +70,7 @@ export function PreferencesPanel({
   onClose,
 }: Props) {
   return (
-    <section className="pref-panel">
+    <section id="trade-preferences-panel" className="pref-panel">
       {/* Header */}
       <div className="pref-header">
         <div>

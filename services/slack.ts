@@ -640,3 +640,165 @@ export async function sendOpportunityNotification(
     console.error("Opportunity Slack notification failed:", message);
   }
 }
+
+function formatAutoSellExitPrice(price: number): string {
+  if (!Number.isFinite(price) || price <= 0) return "—";
+  if (price >= 1) return price.toFixed(2);
+  if (price >= 0.01) return price.toFixed(4);
+  return price.toFixed(8);
+}
+
+function formatHeldDurationDetailed(openedAt: Date): string {
+  const elapsedMs = Date.now() - openedAt.getTime();
+  const totalMinutes = Math.max(0, Math.floor(elapsedMs / 60000));
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) {
+    return `${days} day${days === 1 ? "" : "s"} ${hours} hour${hours === 1 ? "" : "s"} ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  }
+  if (hours > 0) {
+    return `${hours} hour${hours === 1 ? "" : "s"} ${minutes} minute${minutes === 1 ? "" : "s"}`;
+  }
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+}
+
+export async function sendAutoSellNotification(
+  position: PositionWithUser,
+  reason: "STOP_LOSS" | "PROFIT_TARGET" | "CLAUDE_TIMEOUT",
+  finalRevenue: number,
+  profitLoss: number,
+  profitLossPct: number,
+  exitPrice: number,
+  pendingSellTimeoutMinutes?: number
+): Promise<void> {
+  try {
+    if (!slackClient) {
+      console.warn(`Slack not configured — skipping auto-sell notification for position ${position.id}`);
+      return;
+    }
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: position.userId },
+      select: { slackUserId: true, slackChannelId: true }
+    });
+
+    const trimmedChannel = dbUser?.slackChannelId?.trim();
+    const trimmedMember = dbUser?.slackUserId?.trim();
+    let postChannel: string | null = null;
+    if (trimmedChannel && trimmedChannel.length > 0) {
+      postChannel = trimmedChannel;
+    } else if (trimmedMember && trimmedMember.length > 0) {
+      postChannel = trimmedMember;
+    }
+
+    if (!postChannel) {
+      console.warn(`No Slack channel for user ${position.userId} — skipping auto-sell notification`);
+      return;
+    }
+
+    let headerEmoji: string;
+    let title: string;
+    let intro: string;
+    let attachmentColor: string;
+    let triggerLine: string;
+
+    if (reason === "CLAUDE_TIMEOUT") {
+      const minutes = pendingSellTimeoutMinutes ?? 15;
+      headerEmoji = "🕐";
+      title = "No Response — Position Auto-Sold";
+      intro = `You did not respond to the sell recommendation within ${minutes} minutes so I automatically sold your position.`;
+      attachmentColor = "#ecb22e";
+      triggerLine = `Auto-sold after ${minutes} minute timeout with no user response.`;
+    } else {
+      const isStop = reason === "STOP_LOSS";
+      headerEmoji = isStop ? "🔴" : "💰";
+      title = isStop
+        ? "Stop Loss Triggered — Position Auto-Sold"
+        : "Profit Target Reached — Position Auto-Sold";
+      intro = isStop
+        ? "Your stop loss was triggered and I automatically sold your position to protect your capital."
+        : "Your profit target was reached and I automatically sold your position to lock in your gains.";
+      attachmentColor = isStop ? "#c0392b" : "#2eb886";
+      triggerLine = isStop
+        ? `Position dropped to your configured stop loss level of ${position.maxLossPctUsed.toFixed(2)}%.`
+        : `Position reached your configured profit target of ${position.profitTargetPctUsed.toFixed(2)}%.`;
+    }
+
+    const plPositive = profitLoss >= 0;
+    const plEmoji = plPositive ? "🟢" : "🔴";
+    const plSign = plPositive ? "+" : "";
+    const plText = `${plEmoji} *Final P&L* ${plSign}${profitLoss.toFixed(4)} USDT (${plSign}${profitLossPct.toFixed(2)}%)`;
+
+    const tsReadable = new Date().toLocaleString();
+
+    const blocks = [
+      {
+        type: "header",
+        text: { type: "plain_text", text: `${headerEmoji} ${title}`, emoji: true }
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: intro
+        }
+      },
+      {
+        type: "section",
+        fields: [
+          { type: "mrkdwn", text: `*Asset*\n${position.asset} (${position.symbol})` },
+          { type: "mrkdwn", text: `*Exit Price*\n${formatAutoSellExitPrice(exitPrice)}` },
+          {
+            type: "mrkdwn",
+            text: `*Amount Received*\n${finalRevenue.toFixed(4)} USDT`
+          },
+          {
+            type: "mrkdwn",
+            text: `*Time Held*\n${formatHeldDurationDetailed(position.openedAt)}`
+          }
+        ]
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: plText
+        }
+      },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: triggerLine
+        }
+      },
+      { type: "divider" },
+      {
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: `🕐 ${tsReadable} • Automated action by TradeBot AI • No action required`
+          }
+        ]
+      }
+    ];
+
+    const response = await slackClient.chat.postMessage({
+      channel: postChannel,
+      text: `TradeBot AI — ${title} (${position.asset})`,
+      attachments: [{ color: attachmentColor }],
+      blocks: blocks as never
+    });
+
+    if (response.ok) {
+      console.log(`Auto-sell Slack notification sent for position ${position.id}`);
+    } else {
+      console.error("Auto-sell Slack notification failed:", response.error ?? "unknown_error");
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("Auto-sell Slack notification error:", message);
+  }
+}

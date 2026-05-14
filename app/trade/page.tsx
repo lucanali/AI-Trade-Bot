@@ -524,6 +524,12 @@ export default function TradePage() {
     return { ...totals, pct: totals.spent > 0 ? (totals.pnl / totals.spent) * 100 : 0 };
   }, [openPositionsData]);
 
+  const userInitial = useMemo(() => {
+    const n = user?.name?.trim();
+    if (!n) return "T";
+    return n.slice(0, 1).toUpperCase();
+  }, [user?.name]);
+
   const heroSubtitle = useMemo(() => {
     if ((userStats?.openPositions ?? 0) > 0) return `Monitoring ${userStats?.openPositions ?? 0} active positions`;
     if ((userStats?.totalTrades ?? 0) === 0) return "Ready to make your first AI trade";
@@ -564,17 +570,33 @@ export default function TradePage() {
               <div className="pro-topbar-right">
                 <button
                   type="button"
-                  className="pro-user-pill"
-                  onClick={() => { setShowPreferences((v) => !v); setPreferencesMessage(null); }}
+                  className={`pro-prefs-btn${showPreferences ? " active" : ""}`}
+                  aria-expanded={showPreferences}
+                  onClick={() => {
+                    setShowPreferences((v) => !v);
+                    setPreferencesMessage(null);
+                  }}
                 >
-                  <SlidersHorizontal size={14} />
-                  <span>My Preferences</span>
+                  <SlidersHorizontal size={15} strokeWidth={2} aria-hidden />
+                  <span className="pro-prefs-btn-label">My Preferences</span>
                 </button>
-                <span className="pro-time">{new Date(clock).toLocaleString()}</span>
-                <button type="button" className="pro-user-pill" onClick={logout}>
-                  <span>{user?.name ?? "User"}</span>
-                  <LogOut size={14} />
-                </button>
+                <span className="pro-topbar-divider" aria-hidden />
+                <div className="pro-clock-pill" role="status" aria-live="polite" title="Local time">
+                  <span className="pro-clock-pill-label">Local</span>
+                  <span className="pro-clock-pill-value">{new Date(clock).toLocaleString()}</span>
+                </div>
+                <span className="pro-topbar-divider" aria-hidden />
+                <div className="pro-user-cluster">
+                  <div className="pro-user-strip" title="Signed in">
+                    <span className="pro-user-avatar" aria-hidden>
+                      {userInitial}
+                    </span>
+                    <span className="pro-user-name">{user?.name ?? "Trader"}</span>
+                  </div>
+                  <button type="button" className="pro-signout-btn" onClick={logout} aria-label="Log out">
+                    <LogOut size={16} strokeWidth={2} aria-hidden />
+                  </button>
+                </div>
               </div>
             </section>
           </div>

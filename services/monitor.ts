@@ -32,6 +32,8 @@ export type MonitoringResult = {
   distanceToStopLoss: number;
   urgency: "low" | "medium" | "high";
   shouldNotify: boolean;
+  /** Set by scheduler after an automatic stop-loss / take-profit sell completes. */
+  autoSellExecuted?: boolean;
 };
 
 type PositionWithMonitoring = {

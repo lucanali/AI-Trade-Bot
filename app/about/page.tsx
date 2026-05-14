@@ -2,7 +2,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 
 export default function AboutPage() {
   return (
-    <main className="container">
+    <main className="container main-under-marketing-nav">
       <section className="hero-title">
         <h1>About AlphaPilot AI</h1>
         <p>Production-ready architecture for AI-driven trade execution and portfolio operations.</p>
