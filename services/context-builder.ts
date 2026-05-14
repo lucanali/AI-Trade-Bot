@@ -7,6 +7,9 @@ export type TickerSnapshot = {
   symbol: string;
   baseAsset: string;
   lastPrice: number;
+  high24h: number;
+  low24h: number;
+  rangePositionPct: number;
   change24hPct: number;
   quoteVolume24h: number;
 };
@@ -23,6 +26,8 @@ export type ExchangeMarket = {
 
 export type ExchangeTicker = {
   last?: number;
+  high?: number;
+  low?: number;
   percentage?: number;
   quoteVolume?: number;
 };
@@ -46,6 +51,18 @@ export function getActiveQuoteMarkets(markets: ExchangeMarket[], quoteAsset: str
   });
 }
 
+function computeRangePositionPct(lastPrice: number, high24h: number, low24h: number): number {
+  const range = high24h - low24h;
+  if (range <= 0 || !Number.isFinite(range)) {
+    return 50;
+  }
+  const raw = ((lastPrice - low24h) / range) * 100;
+  if (!Number.isFinite(raw)) {
+    return 50;
+  }
+  return Math.round(raw * 10) / 10;
+}
+
 export function buildLiquidTickerUniverse(
   markets: ExchangeMarket[],
   tickersMap: Record<string, ExchangeTicker>
@@ -60,10 +77,16 @@ export function buildLiquidTickerUniverse(
       if (quoteVolume24h < MIN_24H_QUOTE_VOLUME) {
         return null;
       }
+      const lastPrice = getTickerNumber(ticker, "last");
+      const high24h = getTickerNumber(ticker, "high");
+      const low24h = getTickerNumber(ticker, "low");
       return {
         symbol: market.symbol,
         baseAsset: String(market.base),
-        lastPrice: getTickerNumber(ticker, "last"),
+        lastPrice,
+        high24h,
+        low24h,
+        rangePositionPct: computeRangePositionPct(lastPrice, high24h, low24h),
         change24hPct: getTickerNumber(ticker, "percentage"),
         quoteVolume24h
       } satisfies TickerSnapshot;
@@ -77,7 +100,7 @@ export function formatTickersForPrompt(tickers: TickerSnapshot[]): string {
   return tickers
     .map(
       (ticker, index) =>
-        `${index + 1}. ${ticker.baseAsset} (${ticker.symbol}) | price: ${ticker.lastPrice.toFixed(8)} | 24h change: ${ticker.change24hPct.toFixed(2)}% | 24h quote volume: ${ticker.quoteVolume24h.toFixed(2)}`
+        `${index + 1}. ${ticker.baseAsset} (${ticker.symbol}) | price: ${ticker.lastPrice.toFixed(8)} | 24h high: ${ticker.high24h.toFixed(8)} | 24h low: ${ticker.low24h.toFixed(8)} | range position: ${ticker.rangePositionPct.toFixed(1)}% from low | 24h change: ${ticker.change24hPct.toFixed(2)}% | 24h quote volume: ${ticker.quoteVolume24h.toFixed(2)}`
     )
     .join("\n");
 }
@@ -205,6 +228,7 @@ export function buildClaudeUserPrompt(params: {
     `Quote asset: ${quoteAsset}\n` +
     `Amount to invest: ${requestedAmountToSpend} ${quoteAsset}\n\n` +
     "Here are the top available assets right now with current price and 24h performance:\n" +
+    "Range position shows where current price sits in today's high-low range. 0% means at daily low, 100% means at daily high. Near 100% suggests resistance ahead, near 0% suggests support nearby.\n" +
     `${marketContextList}\n\n` +
     `${fearAndGreedSection}\n\n` +
     `${newsSection}` +

@@ -16,23 +16,26 @@ import {
   sendSlackNotification
 } from "./slack";
 
-// Position monitoring interval (cron uses minute field; must divide 60 for */N form).
-const MONITORING_INTERVAL_MINUTES = 3;
+// Position monitoring interval — every 4 hours. Sub-hour values must divide 60 for */N form; hourly multiples use 0 */H * * *.
+const MONITORING_INTERVAL_MINUTES = 240;
 // When false, Slack only when shouldNotify; when true, every decision including Hold.
 const NOTIFY_ON_HOLD = true;
 
-// Opportunity scanner — 20 minutes during testing.
-const OPPORTUNITY_SCAN_INTERVAL_MINUTES = 20;
+// Opportunity scanner — every 6 hours.
+const OPPORTUNITY_SCAN_INTERVAL_MINUTES = 360;
 const OPPORTUNITY_SCAN_ENABLED = true;
 
-// Portfolio auto-report — 30 minutes during testing.
-const PORTFOLIO_REPORT_INTERVAL_MINUTES = 25;
+// Portfolio auto-report — every 8 hours.
+const PORTFOLIO_REPORT_INTERVAL_MINUTES = 480;
 const PORTFOLIO_REPORT_AUTO_ENABLED = true;
 
 // Pending Slack sell confirmation — auto-sell if user does not respond (uses lastMonitoredAt as clock; set when Slack is sent).
 const PENDING_SELL_TIMEOUT_MINUTES = 1;
 
-const MONITORING_CRON = `*/${MONITORING_INTERVAL_MINUTES} * * * *`;
+const MONITORING_CRON =
+  MONITORING_INTERVAL_MINUTES % 60 === 0 && MONITORING_INTERVAL_MINUTES >= 60
+    ? `0 */${MONITORING_INTERVAL_MINUTES / 60} * * *`
+    : `*/${MONITORING_INTERVAL_MINUTES} * * * *`;
 const OPPORTUNITY_CRON =
   OPPORTUNITY_SCAN_INTERVAL_MINUTES % 60 === 0 && OPPORTUNITY_SCAN_INTERVAL_MINUTES >= 60
     ? `0 */${OPPORTUNITY_SCAN_INTERVAL_MINUTES / 60} * * *`

@@ -13,6 +13,28 @@ import {
   formatTrendsForPrompt,
   type TrendsResult
 } from "./data/googleTrends";
+import { executeWebSearch, formatSearchResultsForClaude } from "./data/webSearch";
+import { extractJsonObject } from "./claude";
+
+const WEB_SEARCH_TOOL = {
+  name: "web_search",
+  description:
+    "Search the web for current information about crypto markets, breaking news, regulatory updates, price movements, or any specific information needed for trading analysis. Only use this for information not already provided in the market data. Results are filtered to the last 24 hours.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      query: {
+        type: "string",
+        description:
+          "Specific search query for current crypto market information. Be specific - include asset names, dates, and relevant keywords."
+      }
+    },
+    required: ["query"]
+  }
+};
+
+const MONITORING_MAX_TOOL_ITERATIONS = 3;
+const MONITORING_MAX_SEARCHES = 2;
 
 export type MonitoringDecision =
   | "HOLD"
@@ -81,8 +103,8 @@ function extractTextFromClaude(content: Anthropic.Messages.ContentBlock[]): stri
 }
 
 function parseClaudeMonitoringJson(rawText: string): ClaudeMonitoringResponse {
-  const withoutCodeFence = rawText.replace(/```json|```/gi, "").trim();
-  const parsed = JSON.parse(withoutCodeFence) as Partial<ClaudeMonitoringResponse>;
+  const jsonText = extractJsonObject(rawText);
+  const parsed = JSON.parse(jsonText) as Partial<ClaudeMonitoringResponse>;
   if (
     parsed.decision !== "HOLD" &&
     parsed.decision !== "SELL" &&
@@ -366,13 +388,110 @@ export async function analysePosition(
     }
 
     const anthropic = new Anthropic({ apiKey: anthropicApiKey });
-    const claudeResponse = await anthropic.messages.create({
+    const monitoringSystemPrompt =
+      "You are a crypto trading risk manager monitoring an open position. Your job is to evaluate whether the position should be held or closed. Follow these strict rules when making your decision.\nRule 1 — Respect the user's risk tolerance. The user deliberately set a stop loss and profit target when they opened this position. These numbers represent their personal risk tolerance. Do not recommend selling just because sentiment is slightly negative or news is mildly bearish. The user already accepted this level of risk.\nRule 2 — Only recommend SELL if conditions have changed dramatically since the position was opened. Minor price fluctuations, slightly negative news, or mild sentiment shifts are normal market noise and should result in HOLD. Only recommend SELL if there is a major negative catalyst — a serious hack, regulatory ban, exchange failure, or similar black swan event affecting this specific asset.\nRule 3 — Consider the distance to hard rules. If the stop loss is more than 5 percent away and the profit target is more than 5 percent away the position has plenty of room to breathe. In this case lean strongly toward HOLD unless there is a dramatic negative catalyst.\nRule 4 — Consider how long the position has been open. If the position is less than 1 hour old do not recommend selling based on minor market noise. Give the position time to develop.\nRule 5 — When in doubt hold. Unnecessary selling costs the user trading fees and missed opportunity. Only recommend selling when the evidence is strong and clear.\n\nTool use guidance — When you need to verify breaking news about a specific held asset or understand why a sudden price move occurred use the web_search tool. Limit searches to directly relevant current information. Maximum 2 searches per monitoring analysis to keep response time acceptable.\n\nYou have access to a web_search tool for finding breaking news from the last 24 hours about the specific asset you are monitoring. Use it when you see an unusual price movement that needs explanation, when the provided news seems outdated, or when you suspect a major event has occurred that is not reflected in the provided data. Maximum 2 searches per monitoring analysis.\n\nCRITICAL OUTPUT RULE — When you are done using tools your final assistant message must contain ONLY the raw JSON object and nothing else. Do not write any prefatory phrases like \"Proceeding\", \"Based on my research\", or \"Here is my decision\". Do not wrap the JSON in markdown code fences. Do not append any commentary after the JSON. The very first character of your final message must be { and the very last character must be }.";
+
+    const messages: Anthropic.Messages.MessageParam[] = [
+      { role: "user", content: monitoringPrompt }
+    ];
+
+    let claudeResponse = await anthropic.messages.create({
       model: "claude-sonnet-4-5",
-      max_tokens: 600,
-      system:
-        "You are a crypto trading risk manager monitoring an open position. Your job is to evaluate whether the position should be held or closed. Follow these strict rules when making your decision.\nRule 1 — Respect the user's risk tolerance. The user deliberately set a stop loss and profit target when they opened this position. These numbers represent their personal risk tolerance. Do not recommend selling just because sentiment is slightly negative or news is mildly bearish. The user already accepted this level of risk.\nRule 2 — Only recommend SELL if conditions have changed dramatically since the position was opened. Minor price fluctuations, slightly negative news, or mild sentiment shifts are normal market noise and should result in HOLD. Only recommend SELL if there is a major negative catalyst — a serious hack, regulatory ban, exchange failure, or similar black swan event affecting this specific asset.\nRule 3 — Consider the distance to hard rules. If the stop loss is more than 5 percent away and the profit target is more than 5 percent away the position has plenty of room to breathe. In this case lean strongly toward HOLD unless there is a dramatic negative catalyst.\nRule 4 — Consider how long the position has been open. If the position is less than 1 hour old do not recommend selling based on minor market noise. Give the position time to develop.\nRule 5 — When in doubt hold. Unnecessary selling costs the user trading fees and missed opportunity. Only recommend selling when the evidence is strong and clear.",
-      messages: [{ role: "user", content: monitoringPrompt }]
+      max_tokens: 1000,
+      system: monitoringSystemPrompt,
+      tools: [WEB_SEARCH_TOOL],
+      tool_choice: { type: "auto" },
+      messages
     });
+
+    let monitoringSearchCount = 0;
+    let monitoringIterations = 0;
+
+    while (
+      claudeResponse.stop_reason === "tool_use" &&
+      monitoringIterations < MONITORING_MAX_TOOL_ITERATIONS
+    ) {
+      monitoringIterations += 1;
+
+      const toolUseBlocks = claudeResponse.content.filter(
+        (block): block is Anthropic.Messages.ToolUseBlock => block.type === "tool_use"
+      );
+
+      const toolResultBlocks: Anthropic.Messages.ToolResultBlockParam[] = [];
+
+      for (const toolUseBlock of toolUseBlocks) {
+        if (toolUseBlock.name !== "web_search") {
+          toolResultBlocks.push({
+            type: "tool_result",
+            tool_use_id: toolUseBlock.id,
+            content: `Unknown tool: ${toolUseBlock.name}`,
+            is_error: true
+          });
+          continue;
+        }
+
+        if (monitoringSearchCount >= MONITORING_MAX_SEARCHES) {
+          toolResultBlocks.push({
+            type: "tool_result",
+            tool_use_id: toolUseBlock.id,
+            content:
+              "Search limit reached for this monitoring analysis — continuing analysis with available data.",
+            is_error: true
+          });
+          continue;
+        }
+
+        const input = (toolUseBlock.input ?? {}) as { query?: unknown };
+        const query = typeof input.query === "string" ? input.query : "";
+
+        if (!query.trim()) {
+          toolResultBlocks.push({
+            type: "tool_result",
+            tool_use_id: toolUseBlock.id,
+            content: "Search failed: empty query — continuing analysis with available data.",
+            is_error: true
+          });
+          continue;
+        }
+
+        console.log(`Web search requested by Claude (monitor): ${query}`);
+        monitoringSearchCount += 1;
+
+        const searchResponse = await executeWebSearch(query);
+
+        if (searchResponse.error) {
+          toolResultBlocks.push({
+            type: "tool_result",
+            tool_use_id: toolUseBlock.id,
+            content: `Search failed: ${searchResponse.error} — continuing analysis with available data.`,
+            is_error: true
+          });
+          continue;
+        }
+
+        toolResultBlocks.push({
+          type: "tool_result",
+          tool_use_id: toolUseBlock.id,
+          content: formatSearchResultsForClaude(searchResponse)
+        });
+      }
+
+      messages.push({ role: "assistant", content: claudeResponse.content });
+      messages.push({ role: "user", content: toolResultBlocks });
+
+      claudeResponse = await anthropic.messages.create({
+        model: "claude-sonnet-4-5",
+        max_tokens: 1000,
+        system: monitoringSystemPrompt,
+        tools: [WEB_SEARCH_TOOL],
+        tool_choice: { type: "auto" },
+        messages
+      });
+    }
+
+    console.log(
+      `Claude performed ${monitoringSearchCount} web searches for monitoring analysis of ${position.asset}`
+    );
 
     const rawClaudeText = extractTextFromClaude(claudeResponse.content);
     let claudeDecision: ClaudeMonitoringResponse;

@@ -9,6 +9,28 @@ import {
   formatNewsForPrompt,
   type NewsData
 } from "./data/cryptoNews";
+import { executeWebSearch, formatSearchResultsForClaude } from "./data/webSearch";
+import { extractJsonObject } from "./claude";
+
+const WEB_SEARCH_TOOL = {
+  name: "web_search",
+  description:
+    "Search the web for current information about crypto markets, breaking news, regulatory updates, price movements, or any specific information needed for trading analysis. Only use this for information not already provided in the market data. Results are filtered to the last 24 hours.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      query: {
+        type: "string",
+        description:
+          "Specific search query for current crypto market information. Be specific - include asset names, dates, and relevant keywords."
+      }
+    },
+    required: ["query"]
+  }
+};
+
+const PORTFOLIO_MAX_TOOL_ITERATIONS = 3;
+const PORTFOLIO_MAX_SEARCHES = 3;
 
 const DUST_BALANCE = 0.000001;
 const MIN_USDT_VALUE = 0.5;
@@ -89,10 +111,6 @@ function extractTextFromClaude(content: Anthropic.Messages.ContentBlock[]): stri
     .join("\n");
 }
 
-function stripCodeFences(text: string): string {
-  return text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-}
-
 function normalizeAssetAnalysisStatus(raw: string): AssetAnalysisStatus {
   const s = raw.trim().toLowerCase();
   if (s === "opportunity") return "Opportunity";
@@ -122,8 +140,8 @@ type ParsedClaude = {
 };
 
 function parseAndValidateClaude(rawText: string): ParsedClaude {
-  const cleaned = stripCodeFences(rawText);
-  const parsed = JSON.parse(cleaned) as ParsedClaude;
+  const jsonText = extractJsonObject(rawText);
+  const parsed = JSON.parse(jsonText) as ParsedClaude;
   if (!Array.isArray(parsed.assetAnalyses)) {
     throw new Error("Invalid Claude portfolio response: assetAnalyses must be an array.");
   }
@@ -510,13 +528,110 @@ export async function generatePortfolioAnalysis(userId: string): Promise<Portfol
   }
 
   const client = new Anthropic({ apiKey: anthropicKey });
-  const claudeResp = await client.messages.create({
+  const portfolioSystemPrompt =
+    "You are an expert crypto portfolio analyst helping users understand their holdings and identify the best opportunities based on current market conditions.\n\nTool use guidance — You may search for current news and developments for specific assets in this portfolio when the provided news data is insufficient or outdated. Focus searches on the most promising assets rather than searching every asset. Maximum 3 searches per portfolio analysis.\n\nYou have access to a web_search tool that searches the internet for information from the last 24 hours. Use it sparingly to verify breaking news, regulatory updates, or current developments for the most promising assets in this portfolio when the provided news appears insufficient.\n\nCRITICAL OUTPUT RULE — When you are done using tools your final assistant message must contain ONLY the raw JSON object described in Section 7 of the user prompt and nothing else. Do not write any prefatory phrases like \"Proceeding\", \"Based on my research\", or \"Here is my analysis\". Do not wrap the JSON in markdown code fences. Do not append any commentary after the JSON. The very first character of your final message must be { and the very last character must be }.";
+
+  const messages: Anthropic.Messages.MessageParam[] = [
+    { role: "user", content: userPrompt }
+  ];
+
+  let claudeResp = await client.messages.create({
     model: "claude-sonnet-4-5",
     max_tokens: 1500,
-    system:
-      "You are an expert crypto portfolio analyst helping users understand their holdings and identify the best opportunities based on current market conditions.",
-    messages: [{ role: "user", content: userPrompt }]
+    system: portfolioSystemPrompt,
+    tools: [WEB_SEARCH_TOOL],
+    tool_choice: { type: "auto" },
+    messages
   });
+
+  let portfolioSearchCount = 0;
+  let portfolioIterations = 0;
+
+  while (
+    claudeResp.stop_reason === "tool_use" &&
+    portfolioIterations < PORTFOLIO_MAX_TOOL_ITERATIONS
+  ) {
+    portfolioIterations += 1;
+
+    const toolUseBlocks = claudeResp.content.filter(
+      (block): block is Anthropic.Messages.ToolUseBlock => block.type === "tool_use"
+    );
+
+    const toolResultBlocks: Anthropic.Messages.ToolResultBlockParam[] = [];
+
+    for (const toolUseBlock of toolUseBlocks) {
+      if (toolUseBlock.name !== "web_search") {
+        toolResultBlocks.push({
+          type: "tool_result",
+          tool_use_id: toolUseBlock.id,
+          content: `Unknown tool: ${toolUseBlock.name}`,
+          is_error: true
+        });
+        continue;
+      }
+
+      if (portfolioSearchCount >= PORTFOLIO_MAX_SEARCHES) {
+        toolResultBlocks.push({
+          type: "tool_result",
+          tool_use_id: toolUseBlock.id,
+          content:
+            "Search limit reached for this portfolio analysis — continuing analysis with available data.",
+          is_error: true
+        });
+        continue;
+      }
+
+      const input = (toolUseBlock.input ?? {}) as { query?: unknown };
+      const query = typeof input.query === "string" ? input.query : "";
+
+      if (!query.trim()) {
+        toolResultBlocks.push({
+          type: "tool_result",
+          tool_use_id: toolUseBlock.id,
+          content: "Search failed: empty query — continuing analysis with available data.",
+          is_error: true
+        });
+        continue;
+      }
+
+      console.log(`Web search requested by Claude (portfolio): ${query}`);
+      portfolioSearchCount += 1;
+
+      const searchResponse = await executeWebSearch(query);
+
+      if (searchResponse.error) {
+        toolResultBlocks.push({
+          type: "tool_result",
+          tool_use_id: toolUseBlock.id,
+          content: `Search failed: ${searchResponse.error} — continuing analysis with available data.`,
+          is_error: true
+        });
+        continue;
+      }
+
+      toolResultBlocks.push({
+        type: "tool_result",
+        tool_use_id: toolUseBlock.id,
+        content: formatSearchResultsForClaude(searchResponse)
+      });
+    }
+
+    messages.push({ role: "assistant", content: claudeResp.content });
+    messages.push({ role: "user", content: toolResultBlocks });
+
+    claudeResp = await client.messages.create({
+      model: "claude-sonnet-4-5",
+      max_tokens: 1500,
+      system: portfolioSystemPrompt,
+      tools: [WEB_SEARCH_TOOL],
+      tool_choice: { type: "auto" },
+      messages
+    });
+  }
+
+  console.log(
+    `Claude performed ${portfolioSearchCount} web searches for portfolio analysis`
+  );
 
   const rawText = extractTextFromClaude(claudeResp.content);
   const parsed = parseAndValidateClaude(rawText);
