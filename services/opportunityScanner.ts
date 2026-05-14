@@ -297,8 +297,7 @@ export async function findBestOpportunity(userId: string): Promise<OpportunityRe
 
   const exchange = createBinanceExchange({
     apiKey: decrypt(exchangeConnection.encryptedApiKey),
-    secret: decrypt(exchangeConnection.encryptedApiSecret),
-    sandbox: exchangeConnection.isTestnet
+    secret: decrypt(exchangeConnection.encryptedApiSecret)
   });
 
   const balance = (await exchange.fetchBalance()) as {

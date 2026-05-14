@@ -58,7 +58,7 @@ export function Hero() {
         >
           <TrendingUp size={14} />
           <span>
-            <strong>124,320+</strong> trades analysed on Binance Testnet
+            <strong>124,320+</strong> trades analysed on Binance
           </span>
         </motion.p>
       </div>

@@ -34,6 +34,7 @@ function OnboardingContent() {
   const [apiSecret, setApiSecret] = useState("");
   const [usdtBalance, setUsdtBalance] = useState<number | null>(null);
   const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
+  const [binanceNetwork, setBinanceNetwork] = useState<"testnet" | "mainnet" | null>(null);
 
   const [slackChannelInput, setSlackChannelInput] = useState("");
   const [slackMemberInput, setSlackMemberInput] = useState("");
@@ -79,7 +80,11 @@ function OnboardingContent() {
         body: { apiKey: apiKey.trim(), apiSecret: apiSecret.trim() },
         logout,
       });
-      const data = (await res.json()) as { message?: string; balance?: { USDT?: number; USDC?: number } };
+      const data = (await res.json()) as {
+        message?: string;
+        balance?: { USDT?: number; USDC?: number };
+        network?: "testnet" | "mainnet";
+      };
       if (!res.ok) {
         setExchangeError(data.message ?? "Could not connect exchange.");
         setBinanceStatus("offline");
@@ -87,6 +92,9 @@ function OnboardingContent() {
       }
       setUsdtBalance(data.balance?.USDT ?? 0);
       setUsdcBalance(data.balance?.USDC ?? 0);
+      if (data.network === "testnet" || data.network === "mainnet") {
+        setBinanceNetwork(data.network);
+      }
       setExchangeSuccess("Connected successfully.");
       setBinanceStatus("online");
       await refreshUser();
@@ -200,7 +208,7 @@ function OnboardingContent() {
               </div>
               <h2 className="ob-card-title">Connect Exchange</h2>
               <p className="ob-card-desc">
-                Provide your Binance Testnet API credentials to allow TradeBot AI to execute trades on your behalf. Keys are encrypted end-to-end.
+                Provide your Binance API credentials to allow TradeBot AI to execute trades on your behalf. Keys are encrypted end-to-end. The network (Testnet vs Mainnet) is set server-side via the `BINANCE_TESTNET` environment variable.
               </p>
 
               <div className="ob-field">
@@ -274,7 +282,7 @@ function OnboardingContent() {
               <div className="ob-status-icon">
                 <Zap size={13} />
               </div>
-              <span className="ob-status-name">Binance Testnet</span>
+              <span className="ob-status-name">Binance</span>
               <span className={`ob-status-badge ${binanceStatus}`}>
                 {binanceStatus === "online" ? "ONLINE" : binanceStatus === "connecting" ? "CONNECTING" : "OFFLINE"}
               </span>
@@ -388,7 +396,7 @@ function OnboardingContent() {
               <div className="ob-status-icon">
                 <Zap size={13} />
               </div>
-              <span className="ob-status-name">Binance Testnet</span>
+              <span className="ob-status-name">Binance</span>
               <span className={`ob-status-badge ${binanceStatus}`}>
                 {binanceStatus === "online" ? "ONLINE" : binanceStatus === "connecting" ? "CONNECTING" : "OFFLINE"}
               </span>
@@ -420,7 +428,13 @@ function OnboardingContent() {
             </div>
             <div className="ob-summary-row">
               <span>Exchange</span>
-              <strong>Binance Testnet</strong>
+              <strong>
+                {binanceNetwork === "mainnet"
+                  ? "Binance Mainnet"
+                  : binanceNetwork === "testnet"
+                    ? "Binance Testnet"
+                    : "Binance"}
+              </strong>
             </div>
             <div className="ob-summary-row">
               <span>Slack Alerts</span>

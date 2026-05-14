@@ -1,13 +1,13 @@
 # TradeBot AI
 
-TradeBot AI is an AI powered cryptocurrency trading platform that connects to Binance, analyses live market data with a large language model, and provides intelligent buy and sell recommendations with automated position monitoring and Slack notifications. The default implementation uses Anthropic's Claude Sonnet.
+TradeBot AI is an AI powered cryptocurrency trading platform that connects to Binance (both Testnet and Mainnet), analyses live market data with a large language model, and provides intelligent buy and sell recommendations with automated position monitoring and Slack notifications. The default implementation uses Anthropic's Claude Sonnet.
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-336791?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Prisma](https://img.shields.io/badge/Prisma-6-2D3748?style=for-the-badge&logo=prisma&logoColor=white)
 ![Anthropic Claude](https://img.shields.io/badge/Anthropic-Claude%20Sonnet-D97757?style=for-the-badge&logo=anthropic&logoColor=white)
-![Binance](https://img.shields.io/badge/Binance-Testnet-F0B90B?style=for-the-badge&logo=binance&logoColor=black)
+![Binance](https://img.shields.io/badge/Binance-F0B90B?style=for-the-badge&logo=binance&logoColor=black)
 ![Slack](https://img.shields.io/badge/Slack-Interactive-4A154B?style=for-the-badge&logo=slack&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-38BDF8?style=for-the-badge&logo=tailwindcss&logoColor=white)
 
@@ -15,7 +15,7 @@ TradeBot AI is an AI powered cryptocurrency trading platform that connects to Bi
 
 ## What It Does
 
-You tell TradeBot AI how much you want to spend and what your trading style is. It pulls live prices from Binance, the day's news from CoinDesk, the Fear and Greed Index, and Google Trends interest, hands all of it to the AI model, and gets back the single best asset to buy right now. Then it places the order on Binance Testnet for you.
+You tell TradeBot AI how much you want to spend and what your trading style is. It pulls live prices from Binance, the day's news from CoinDesk, the Fear and Greed Index, and Google Trends interest, hands all of it to the AI model, and gets back the single best asset to buy right now. Then it places the order on Binance for you. The bot supports both **Binance Testnet** (default, free play money) and **Binance Mainnet** (real funds) — flip between them with a single environment variable (`BINANCE_TESTNET`).
 
 Once you own something, the bot keeps watching it. On a fixed interval it checks the price, recomputes your profit or loss, pulls fresh news, and asks the AI whether you should hold, sell, or rotate into something better. If the price hits your stop loss or profit target, it sells immediately — no waiting around.
 
@@ -54,7 +54,7 @@ Multiple users can sign up and run their own bot. Each user has their own Binanc
    ngrok http 3000
    ```
 7. In your Slack app, set the **Interactivity Request URL** to `https://<ngrok-id>.ngrok.io/api/slack/actions`.
-8. Open [http://localhost:3000](http://localhost:3000), sign up, and complete onboarding (Binance Testnet keys, strategy, Slack IDs).
+8. Open [http://localhost:3000](http://localhost:3000), sign up, and complete onboarding (Binance API keys, strategy, Slack IDs). By default the app validates the keys against Binance Testnet — set `BINANCE_TESTNET="false"` before onboarding to use Mainnet credentials instead.
 
 ---
 
@@ -81,6 +81,14 @@ The current implementation uses Anthropic's Claude Sonnet via `@anthropic-ai/sdk
 |---|---|
 | `ANTHROPIC_API_KEY` | API key for the AI provider. Used for every AI call (trade, monitor, portfolio, scanner). |
 | `ANTHROPIC_MODEL` | Optional. Model name passed to the SDK for the initial trade recommendation. Defaults to `claude-sonnet-4-6`. |
+
+### Binance
+
+API key and secret are submitted by each user during onboarding and stored encrypted (AES-256-CBC). The only Binance-related env var is the global network switch below.
+
+| Variable | Description |
+|---|---|
+| `BINANCE_TESTNET` | `"true"` (default) routes all Binance traffic to Testnet. Set to `"false"` to run against **Mainnet** (real funds). Anything other than the literal string `"false"` is treated as testnet for safety. |
 
 ### External Data APIs
 
@@ -130,6 +138,10 @@ ENCRYPTION_KEY="0123456789abcdef0123456789abcdef"   # MUST be exactly 32 chars
 # AI provider (Anthropic Claude by default)
 ANTHROPIC_API_KEY="sk-ant-api03-your-anthropic-key-here"
 ANTHROPIC_MODEL="claude-sonnet-4-6"
+
+# Binance network ("true" = Testnet, "false" = Mainnet). Per-user API key and secret
+# are submitted via the onboarding UI and stored encrypted — they are not env vars.
+BINANCE_TESTNET="true"
 
 # External data APIs
 COINDESK_API_KEY="your-coindesk-api-key-here"
@@ -217,6 +229,7 @@ Open your service's **Variables** tab and add the following. `DATABASE_URL` is a
 | `ENCRYPTION_KEY` | exactly 32 characters | Generate with `openssl rand -hex 16` (produces 32 hex chars). App crashes on first request if length ≠ 32. |
 | `ANTHROPIC_API_KEY` | `sk-ant-api03-…` | From [console.anthropic.com](https://console.anthropic.com). |
 | `ANTHROPIC_MODEL` | `claude-sonnet-4-6` | Optional. Omit to use the default. |
+| `BINANCE_TESTNET` | `true` or `false` | `true` (default) for Testnet, `false` for Mainnet (real funds). Restart the service after changing this. |
 | `COINDESK_API_KEY` | your key | Optional. News context for AI prompts. |
 | `SERPAPI_KEY` | your key | Optional. Google Trends + `web_search` tool. |
 | `SLACK_BOT_TOKEN` | `xoxb-…` | From your Slack app's OAuth page. |

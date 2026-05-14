@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import ccxt from "ccxt";
 import { prisma } from "../../../lib/prisma";
 import { getAuthenticatedUserId } from "../../../lib/auth";
 import { decrypt } from "../../../lib/encryption";
+import { createBinanceExchange } from "../../../services/binance";
 
 type ExchangeOrder = {
   id?: string | number;
@@ -67,12 +67,10 @@ export async function POST(request: Request) {
   const decryptedApiKey = decrypt(exchangeConnection.encryptedApiKey);
   const decryptedApiSecret = decrypt(exchangeConnection.encryptedApiSecret);
 
-  const exchange = new ccxt.binance({
+  const exchange = createBinanceExchange({
     apiKey: decryptedApiKey,
-    secret: decryptedApiSecret,
-    enableRateLimit: true
+    secret: decryptedApiSecret
   });
-  exchange.setSandboxMode(exchangeConnection.isTestnet);
 
   let order: ExchangeOrder;
   try {

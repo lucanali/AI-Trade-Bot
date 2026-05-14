@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import ccxt from "ccxt";
 import { prisma } from "../../../../lib/prisma";
 import { encrypt } from "../../../../lib/encryption";
 import { getAuthenticatedUserId } from "../../../../lib/auth";
+import { createBinanceExchange, isBinanceTestnet } from "../../../../services/binance";
 
 type BinanceBalance = {
   free?: Record<string, number | undefined>;
@@ -40,21 +40,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: "apiSecret is required." }, { status: 400 });
     }
 
+    const testnet = isBinanceTestnet();
+    const networkLabel = testnet ? "Testnet" : "Mainnet";
+
     let fetchedBalance: BinanceBalance;
     try {
-      const exchange = new ccxt.binance({
+      const exchange = createBinanceExchange({
         apiKey,
         secret: apiSecret,
-        enableRateLimit: true,
+        sandbox: testnet,
       });
-      exchange.setSandboxMode(true);
       fetchedBalance = (await exchange.fetchBalance()) as BinanceBalance;
     } catch (error) {
       console.error("Onboarding exchange validation error:", error);
       return NextResponse.json(
         {
-          message:
-            "could not connect to Binance Testnet with these credentials, please check your API key and secret and try again.",
+          message: `could not connect to Binance ${networkLabel} with these credentials, please check your API key and secret and try again.`,
         },
         { status: 400 }
       );
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
         encryptedApiKey,
         encryptedApiSecret,
         exchangeName: "binance",
-        isTestnet: true,
+        isTestnet: testnet,
         isActive: true,
       },
       create: {
@@ -77,7 +78,7 @@ export async function POST(request: Request) {
         exchangeName: "binance",
         encryptedApiKey,
         encryptedApiSecret,
-        isTestnet: true,
+        isTestnet: testnet,
         isActive: true,
       },
     });
@@ -85,7 +86,8 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: true,
-        message: "Binance Testnet connected successfully",
+        message: `Binance ${networkLabel} connected successfully`,
+        network: testnet ? "testnet" : "mainnet",
         balance: {
           USDT: getAssetFreeBalance(fetchedBalance, "USDT"),
           USDC: getAssetFreeBalance(fetchedBalance, "USDC"),

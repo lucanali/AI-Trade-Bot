@@ -1,8 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Prisma } from "@prisma/client";
-import ccxt from "ccxt";
+import type ccxt from "ccxt";
 import { prisma } from "../lib/prisma";
 import { decrypt } from "../lib/encryption";
+import { createBinanceExchange } from "./binance";
 import { fetchFearAndGreedIndex } from "./data/fearAndGreed";
 import {
   fetchCryptoNews,
@@ -401,12 +402,10 @@ export async function generatePortfolioAnalysis(userId: string): Promise<Portfol
   const apiKey = decrypt(exchangeConn.encryptedApiKey);
   const apiSecret = decrypt(exchangeConn.encryptedApiSecret);
 
-  const exchange = new ccxt.binance({
+  const exchange = createBinanceExchange({
     apiKey,
-    secret: apiSecret,
-    enableRateLimit: true
+    secret: apiSecret
   });
-  exchange.setSandboxMode(exchangeConn.isTestnet);
 
   const marketsBySymbol = (await exchange.loadMarkets()) as unknown as Record<string, MarketLike>;
   const tickersBySymbol = (await exchange.fetchTickers()) as unknown as Record<string, TickerLike>;

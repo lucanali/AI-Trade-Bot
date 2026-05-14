@@ -3,6 +3,7 @@ import type { MonitoringDecision, MonitoringResult } from "./monitor";
 import type { Position, User } from "@prisma/client";
 import { WebClient } from "@slack/web-api";
 import { prisma } from "../lib/prisma";
+import { isBinanceTestnet } from "./binance";
 import { recordScannerSlackBase, type OpportunityResult } from "./opportunityScanner";
 
 type PositionWithUser = Position & { user: User };
@@ -418,7 +419,7 @@ export async function sendPortfolioNotification(userId: string, reportId: string
           },
           { type: "mrkdwn", text: `*Hold For*\n${slackEscapeMrkdwn(holdingPeriod)}` },
           { type: "mrkdwn", text: `*Expected Gain*\n${slackEscapeMrkdwn(expectedGain)}` },
-          { type: "mrkdwn", text: `*Exchange*\nBinance Testnet` }
+          { type: "mrkdwn", text: `*Exchange*\nBinance ${isBinanceTestnet() ? "Testnet" : "Mainnet"}` }
         ]
       },
       {

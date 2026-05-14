@@ -103,8 +103,10 @@ export function validateTradeRequest(body: TradeRequestInput): ValidatedTradeReq
 export type RuntimeConfig = {
   anthropicApiKey: string;
   anthropicModel: string;
-  binanceApiKey: string;
-  binanceApiSecret: string;
+  /**
+   * When true, all Binance traffic is routed to the testnet.
+   * Defaults to true (safe). Set BINANCE_TESTNET="false" in env for mainnet.
+   */
   binanceTestnet: boolean;
   coinDeskApiKey?: string;
   serpApiKey?: string;
@@ -115,23 +117,19 @@ export type RuntimeConfig = {
 export function validateRuntimeConfig(env: NodeJS.ProcessEnv): RuntimeConfig {
   const anthropicApiKey = env.ANTHROPIC_API_KEY;
   const anthropicModel = env.ANTHROPIC_MODEL ?? "claude-sonnet-4-6";
-  const binanceApiKey = env.BINANCE_API_KEY;
-  const binanceApiSecret = env.BINANCE_API_SECRET;
-  const binanceTestnet = env.BINANCE_TESTNET === "true";
+  const binanceTestnet = env.BINANCE_TESTNET !== "false";
   const coinDeskApiKey = env.COINDESK_API_KEY;
   const serpApiKey = env.SERPAPI_KEY;
   const slackBotToken = env.SLACK_BOT_TOKEN;
   const slackSigningSecret = env.SLACK_SIGNING_SECRET;
 
-  if (!anthropicApiKey || !binanceApiKey || !binanceApiSecret) {
+  if (!anthropicApiKey) {
     throw new Error("Missing required environment variables in .env.local.");
   }
 
   return {
     anthropicApiKey,
     anthropicModel,
-    binanceApiKey,
-    binanceApiSecret,
     binanceTestnet,
     coinDeskApiKey,
     serpApiKey,

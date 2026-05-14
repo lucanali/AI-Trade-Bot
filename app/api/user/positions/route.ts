@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import ccxt from "ccxt";
 import { prisma } from "../../../../lib/prisma";
 import { getAuthenticatedUserId } from "../../../../lib/auth";
 import { decrypt } from "../../../../lib/encryption";
+import { createBinanceExchange } from "../../../../services/binance";
 
 type PriceSnapshot = {
   currentPrice: number | null;
@@ -90,12 +90,10 @@ export async function GET(request: Request) {
 
     const apiKey = decrypt(exchangeConnection.encryptedApiKey);
     const apiSecret = decrypt(exchangeConnection.encryptedApiSecret);
-    const exchange = new ccxt.binance({
+    const exchange = createBinanceExchange({
       apiKey,
-      secret: apiSecret,
-      enableRateLimit: true
+      secret: apiSecret
     });
-    exchange.setSandboxMode(exchangeConnection.isTestnet);
 
     const positionsWithLive = await Promise.all(
       positions.map(async (position) => {

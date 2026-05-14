@@ -6,6 +6,7 @@ import {
   getAvailableQuoteBalance,
   getMinNotional,
   hasAnyActiveQuoteMarket,
+  isBinanceTestnet,
   loadMarkets,
   placeMarketBuyOrder
 } from "../../../services/binance";
@@ -136,7 +137,7 @@ export async function POST(request: Request) {
     const exchange = createBinanceExchange({
       apiKey: decryptedApiKey,
       secret: decryptedApiSecret,
-      sandbox: exchangeConnection.isTestnet
+      sandbox: isBinanceTestnet()
     });
 
     const marketsBySymbol = await loadMarkets(exchange);

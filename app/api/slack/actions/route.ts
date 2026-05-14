@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import ccxt from "ccxt";
 import { prisma } from "../../../../lib/prisma";
 import { decrypt } from "../../../../lib/encryption";
 import { slackClient } from "../../../../services/slack";
@@ -155,12 +154,10 @@ async function executeSellFromSlack(positionId: string, userId: string): Promise
     throw new Error("No active exchange connection found.");
   }
 
-  const exchange = new ccxt.binance({
+  const exchange = createBinanceExchange({
     apiKey: decrypt(exchangeConnection.encryptedApiKey),
-    secret: decrypt(exchangeConnection.encryptedApiSecret),
-    enableRateLimit: true
+    secret: decrypt(exchangeConnection.encryptedApiSecret)
   });
-  exchange.setSandboxMode(exchangeConnection.isTestnet);
 
   const order = (await exchange.createOrder(
     position.symbol,
@@ -361,8 +358,7 @@ async function handleScannerPlaceOrder(
 
     const exchange = createBinanceExchange({
       apiKey: decrypt(exchangeConnection.encryptedApiKey),
-      secret: decrypt(exchangeConnection.encryptedApiSecret),
-      sandbox: exchangeConnection.isTestnet
+      secret: decrypt(exchangeConnection.encryptedApiSecret)
     });
 
     const marketsBySymbol = await loadMarkets(exchange);
@@ -712,8 +708,7 @@ async function handlePortfolioPlaceOrder(
 
     const exchange = createBinanceExchange({
       apiKey: decrypt(exchangeConnection.encryptedApiKey),
-      secret: decrypt(exchangeConnection.encryptedApiSecret),
-      sandbox: exchangeConnection.isTestnet
+      secret: decrypt(exchangeConnection.encryptedApiSecret)
     });
 
     const marketsBySymbol = await loadMarkets(exchange);

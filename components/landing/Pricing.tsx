@@ -10,7 +10,7 @@ const tiers = [
   {
     name: "Starter",
     price: "Free",
-    features: ["Up to 5 trades per day", "Binance Testnet only", "Single asset monitoring", "Slack notifications"],
+    features: ["Up to 5 trades per day", "Binance Testnet sandbox", "Single asset monitoring", "Slack notifications"],
     href: "/trade"
   },
   {

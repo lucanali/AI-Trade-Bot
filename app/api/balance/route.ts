@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import ccxt from "ccxt";
 import { getAuthenticatedUserId } from "../../../lib/auth";
 import { decrypt } from "../../../lib/encryption";
 import { prisma } from "../../../lib/prisma";
 import { initScheduler } from "../../../lib/schedulerInit";
+import { createBinanceExchange } from "../../../services/binance";
 
 const DEFAULT_ASSET = "USDT";
 
@@ -125,12 +125,10 @@ export async function POST(request: Request) {
     const binanceApiKey = decrypt(exchangeConnection.encryptedApiKey);
     const binanceApiSecret = decrypt(exchangeConnection.encryptedApiSecret);
 
-    const exchange = new ccxt.binance({
+    const exchange = createBinanceExchange({
       apiKey: binanceApiKey,
-      secret: binanceApiSecret,
-      enableRateLimit: true
+      secret: binanceApiSecret
     });
-    exchange.setSandboxMode(exchangeConnection.isTestnet);
 
     const balanceRecord = await fetchBalanceWithRetry(exchange);
 

@@ -1,8 +1,8 @@
 import cron from "node-cron";
-import ccxt from "ccxt";
 import type { Position, User } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { decrypt } from "../lib/encryption";
+import { createBinanceExchange } from "./binance";
 import {
   analysePosition,
   type MonitoringResult
@@ -119,12 +119,10 @@ async function executeAutoSell(
 
     const apiKey = decrypt(exchangeConnection.encryptedApiKey);
     const apiSecret = decrypt(exchangeConnection.encryptedApiSecret);
-    const exchange = new ccxt.binance({
+    const exchange = createBinanceExchange({
       apiKey,
-      secret: apiSecret,
-      enableRateLimit: true
+      secret: apiSecret
     });
-    exchange.setSandboxMode(exchangeConnection.isTestnet);
 
     await exchange.loadMarkets();
     if (!exchange.markets[position.symbol]) {

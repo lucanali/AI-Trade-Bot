@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
-import ccxt from "ccxt";
 import { prisma } from "../lib/prisma";
 import { decrypt } from "../lib/encryption";
+import { createBinanceExchange } from "./binance";
 import { fetchFearAndGreedIndex } from "./data/fearAndGreed";
 import {
   fetchCryptoNews,
@@ -258,12 +258,10 @@ export async function analysePosition(
 
     const apiKey = decrypt(exchangeConnection.encryptedApiKey);
     const apiSecret = decrypt(exchangeConnection.encryptedApiSecret);
-    const exchange = new ccxt.binance({
+    const exchange = createBinanceExchange({
       apiKey,
-      secret: apiSecret,
-      enableRateLimit: true
+      secret: apiSecret
     });
-    exchange.setSandboxMode(exchangeConnection.isTestnet);
 
     let ticker: { last?: number; percentage?: number };
     try {

@@ -29,17 +29,22 @@ type BinanceExchangeLike = {
   }>;
 };
 
+
+export function isBinanceTestnet(): boolean {
+  return process.env.BINANCE_TESTNET !== "false";
+}
+
 export function createBinanceExchange(params: {
   apiKey: string;
   secret: string;
-  sandbox: boolean;
+  sandbox?: boolean;
 }) {
   const exchange = new ccxt.binance({
     apiKey: params.apiKey,
     secret: params.secret,
     enableRateLimit: true
   });
-  exchange.setSandboxMode(params.sandbox);
+  exchange.setSandboxMode(params.sandbox ?? isBinanceTestnet());
   return exchange;
 }
 
@@ -124,12 +129,14 @@ export function buildConsoleOutput(params: {
     params.order.average ?? (executedQty > 0 ? Number(params.order.cost ?? 0) / executedQty : 0)
   );
 
+  const networkLabel = isBinanceTestnet() ? "Testnet" : "Mainnet";
+
   return [
     `Claude recommended: ${params.recommendation.asset}`,
     `Reasoning: ${params.recommendation.reasoning}`,
     `Confidence: ${params.recommendation.confidence}%`,
     "",
-    "Order placed on Binance Testnet:",
+    `Order placed on Binance ${networkLabel}:`,
     `Asset: ${params.symbol}`,
     `Amount spent: ${params.amountSpent} ${params.quoteAsset}`,
     `Price: ${avgPrice}`,
