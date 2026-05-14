@@ -16,21 +16,64 @@ import {
   sendSlackNotification
 } from "./slack";
 
-// Position monitoring interval — every 4 hours. Sub-hour values must divide 60 for */N form; hourly multiples use 0 */H * * *.
-const MONITORING_INTERVAL_MINUTES = 240;
+/**
+ * Parse a positive integer env var. Falls back to `fallback` if missing or invalid.
+ */
+function getEnvPositiveInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) {
+    console.warn(
+      `[scheduler] ${name}="${raw}" is not a positive integer — falling back to ${fallback}.`
+    );
+    return fallback;
+  }
+  return parsed;
+}
+
+/**
+ * Parse a boolean env var. Accepts "true"/"false" (case-insensitive) and "1"/"0".
+ * Falls back to `fallback` if missing or invalid.
+ */
+function getEnvBoolean(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") {
+    return fallback;
+  }
+  const normalised = raw.trim().toLowerCase();
+  if (normalised === "true" || normalised === "1") return true;
+  if (normalised === "false" || normalised === "0") return false;
+  console.warn(
+    `[scheduler] ${name}="${raw}" is not a boolean — falling back to ${fallback}.`
+  );
+  return fallback;
+}
+
+// Position monitoring interval. Sub-hour values must divide 60 (e.g. 5, 10, 15, 20, 30);
+// for hourly intervals use multiples of 60 (60 = 1h, 120 = 2h, 240 = 4h).
+const MONITORING_INTERVAL_MINUTES = getEnvPositiveInt("MONITORING_INTERVAL_MINUTES", 10);
 // When false, Slack only when shouldNotify; when true, every decision including Hold.
-const NOTIFY_ON_HOLD = true;
+const NOTIFY_ON_HOLD = getEnvBoolean("NOTIFY_ON_HOLD", true);
 
-// Opportunity scanner — every 6 hours.
-const OPPORTUNITY_SCAN_INTERVAL_MINUTES = 360;
-const OPPORTUNITY_SCAN_ENABLED = true;
+// Opportunity scanner.
+const OPPORTUNITY_SCAN_INTERVAL_MINUTES = getEnvPositiveInt(
+  "OPPORTUNITY_SCAN_INTERVAL_MINUTES",
+  15
+);
+const OPPORTUNITY_SCAN_ENABLED = getEnvBoolean("OPPORTUNITY_SCAN_ENABLED", true);
 
-// Portfolio auto-report — every 8 hours.
-const PORTFOLIO_REPORT_INTERVAL_MINUTES = 480;
-const PORTFOLIO_REPORT_AUTO_ENABLED = true;
+// Portfolio auto-report.
+const PORTFOLIO_REPORT_INTERVAL_MINUTES = getEnvPositiveInt(
+  "PORTFOLIO_REPORT_INTERVAL_MINUTES",
+  20
+);
+const PORTFOLIO_REPORT_AUTO_ENABLED = getEnvBoolean("PORTFOLIO_REPORT_AUTO_ENABLED", true);
 
 // Pending Slack sell confirmation — auto-sell if user does not respond (uses lastMonitoredAt as clock; set when Slack is sent).
-const PENDING_SELL_TIMEOUT_MINUTES = 1;
+const PENDING_SELL_TIMEOUT_MINUTES = getEnvPositiveInt("PENDING_SELL_TIMEOUT_MINUTES", 5);
 
 const MONITORING_CRON =
   MONITORING_INTERVAL_MINUTES % 60 === 0 && MONITORING_INTERVAL_MINUTES >= 60

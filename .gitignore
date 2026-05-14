@@ -8,4 +8,7 @@ pnpm-debug.log*
 *.log
 .env
 
+
+*.tsbuildinfo
+
 /lib/generated/prisma
