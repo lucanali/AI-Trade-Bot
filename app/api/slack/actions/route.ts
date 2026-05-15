@@ -18,13 +18,12 @@ import {
   releaseSellClaim,
   type ExchangeSellOrder
 } from "../../../../services/position-sell";
-
-type SlackInteractionPayload = {
-  user?: { id?: string };
-  channel?: { id?: string };
-  message?: { ts?: string };
-  actions?: Array<{ action_id?: string; value?: string }>;
-};
+import {
+  assertResourceOwnedByClicker,
+  requireSlackClickerUser,
+  SlackActionAuthError,
+  type SlackInteractionPayload
+} from "../../../../lib/slack-action-auth";
 
 type PortfolioPlaceOrderPayload = {
   userId: string;
@@ -266,7 +265,9 @@ async function handleScannerSkip(
 ): Promise<void> {
   try {
     if (!slackClient) return;
+    const clicker = await requireSlackClickerUser(payload);
     const userId = userIdRaw.trim();
+    assertResourceOwnedByClicker(clicker.id, userId, "Opportunity");
     await tryUpdateScannerSlackMessage(
       payload,
       userId,
@@ -284,6 +285,10 @@ async function handleScannerSkip(
       "Opportunity skipped"
     );
   } catch (error) {
+    if (error instanceof SlackActionAuthError) {
+      console.warn("scanner_skip unauthorized:", error.message);
+      return;
+    }
     console.error("scanner_skip failed:", error);
   }
 }
@@ -296,10 +301,12 @@ async function handleScannerPlaceOrder(
   try {
     if (!slackClient) return;
     const parsed = JSON.parse(valueRaw) as ScannerPlaceOrderPayload;
-    userIdForCatch = parsed.userId;
+    const clicker = await requireSlackClickerUser(payload);
+    assertResourceOwnedByClicker(clicker.id, parsed.userId, "Opportunity");
+    userIdForCatch = clicker.id;
 
     const user = await prisma.user.findUnique({
-      where: { id: parsed.userId },
+      where: { id: clicker.id },
       include: { userStrategy: true }
     });
     if (!user) {
@@ -307,12 +314,12 @@ async function handleScannerPlaceOrder(
     }
 
     const exchangeConnection = await prisma.exchangeConnection.findFirst({
-      where: { userId: parsed.userId, isActive: true }
+      where: { userId: clicker.id, isActive: true }
     });
     if (!exchangeConnection) {
       await tryUpdateScannerSlackMessage(
         payload,
-        parsed.userId,
+        clicker.id,
         [
           {
             type: "section",
@@ -481,7 +488,7 @@ async function handleScannerPlaceOrder(
 
     const savedPosition = await prisma.position.create({
       data: {
-        userId: parsed.userId,
+        userId: clicker.id,
         asset: baseAsset,
         symbol,
         entryPrice,
@@ -502,7 +509,7 @@ async function handleScannerPlaceOrder(
 
     await prisma.trade.create({
       data: {
-        userId: parsed.userId,
+        userId: clicker.id,
         positionId: savedPosition.id,
         action: "BUY",
         asset: baseAsset,
@@ -558,9 +565,13 @@ async function handleScannerPlaceOrder(
     await updateSlackMessageBlocks(channel, ts, `Order executed — ${baseAsset}`, successBlocks);
 
     setTimeout(() => {
-      void runOpportunityScanCycle(parsed.userId);
+      void runOpportunityScanCycle(clicker.id);
     }, 900_000);
   } catch (error) {
+    if (error instanceof SlackActionAuthError) {
+      console.warn("scanner_place_order unauthorized:", error.message);
+      return;
+    }
     console.error("scanner_place_order failed:", error);
     if (userIdForCatch) {
       await tryUpdateScannerSlackMessage(
@@ -589,11 +600,16 @@ async function handlePortfolioViewReport(
   try {
     if (!slackClient) return;
     const trimmedId = reportId.trim();
+    const clicker = await requireSlackClickerUser(payload);
     const report = await prisma.portfolioReport.findUnique({
       where: { id: trimmedId },
       include: { user: true }
     });
-    if (!report?.slackMessageTs || !report.user.slackUserId) {
+    if (!report) {
+      return;
+    }
+    assertResourceOwnedByClicker(clicker.id, report.userId, "Portfolio report");
+    if (!report.slackMessageTs || !report.user.slackUserId) {
       return;
     }
     const channel = await getSlackChannelId(
@@ -619,6 +635,10 @@ async function handlePortfolioViewReport(
       blocks
     );
   } catch (error) {
+    if (error instanceof SlackActionAuthError) {
+      console.warn("portfolio_view_report unauthorized:", error.message);
+      return;
+    }
     console.error("portfolio_view_report failed:", error);
     try {
       await tryPortfolioSlackErrorUpdate(
@@ -642,14 +662,18 @@ async function handlePortfolioPlaceOrder(
     const parsed = JSON.parse(valueRaw) as PortfolioPlaceOrderPayload;
     reportIdForCatch = parsed.reportId;
 
+    const clicker = await requireSlackClickerUser(payload);
+
     const report = await prisma.portfolioReport.findUnique({
       where: { id: parsed.reportId },
       include: { user: { include: { userStrategy: true } } }
     });
 
-    if (!report || report.userId !== parsed.userId) {
+    if (!report) {
       throw new Error("Portfolio report not found or access denied.");
     }
+
+    assertResourceOwnedByClicker(clicker.id, report.userId, "Portfolio report");
 
     if (!report.slackMessageTs) {
       throw new Error("Missing Slack message metadata on report.");
@@ -663,7 +687,11 @@ async function handlePortfolioPlaceOrder(
       slackMemberForOpenDm
     );
 
-    if (report.status === "acted") {
+    const reportClaim = await prisma.portfolioReport.updateMany({
+      where: { id: parsed.reportId, userId: clicker.id, status: "active" },
+      data: { status: "acting" }
+    });
+    if (reportClaim.count !== 1) {
       await updateSlackMessageBlocks(
         channel,
         report.slackMessageTs,
@@ -682,10 +710,18 @@ async function handlePortfolioPlaceOrder(
       return;
     }
 
+    const releasePortfolioClaim = async (): Promise<void> => {
+      await prisma.portfolioReport.updateMany({
+        where: { id: parsed.reportId, userId: clicker.id, status: "acting" },
+        data: { status: "active" }
+      });
+    };
+
     const asset = String(parsed.asset ?? "").trim().toUpperCase();
     const quoteAsset = String(parsed.quoteAsset ?? "USDT").trim().toUpperCase();
     const amount = Number(parsed.amount);
     if (!asset || !Number.isFinite(amount) || amount <= 0) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -695,9 +731,10 @@ async function handlePortfolioPlaceOrder(
     }
 
     const exchangeConnection = await prisma.exchangeConnection.findFirst({
-      where: { userId: parsed.userId, isActive: true }
+      where: { userId: clicker.id, isActive: true }
     });
     if (!exchangeConnection) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -715,6 +752,7 @@ async function handlePortfolioPlaceOrder(
     const allMarkets = Object.values(marketsBySymbol) as ExchangeMarket[];
 
     if (!hasAnyActiveQuoteMarket(allMarkets, quoteAsset)) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -728,6 +766,7 @@ async function handlePortfolioPlaceOrder(
     const directMarketSymbols = directMarkets.map((m) => m.symbol);
     const market = marketsBySymbol[symbol] as ExchangeMarket | undefined;
     if (!market || !directMarketSymbols.includes(symbol)) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -743,6 +782,7 @@ async function handlePortfolioPlaceOrder(
 
     const availableQuoteBalance = await getAvailableQuoteBalance(exchange, quoteAsset);
     if (availableQuoteBalance < stopLossFloor) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -753,6 +793,7 @@ async function handlePortfolioPlaceOrder(
 
     const minNotional = getMinNotional(market);
     if (minNotional > 0 && amountToSpend < minNotional) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -762,6 +803,7 @@ async function handlePortfolioPlaceOrder(
     }
 
     if (availableQuoteBalance < amountToSpend) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -784,6 +826,7 @@ async function handlePortfolioPlaceOrder(
     const normalizedStatus = String(order.status ?? "").toUpperCase();
     const isSuccessfulOrder = normalizedStatus === "FILLED" || normalizedStatus === "CLOSED";
     if (!isSuccessfulOrder) {
+      await releasePortfolioClaim();
       await updateSlackMessage(
         channel,
         report.slackMessageTs,
@@ -802,7 +845,7 @@ async function handlePortfolioPlaceOrder(
 
     const savedPosition = await prisma.position.create({
       data: {
-        userId: parsed.userId,
+        userId: clicker.id,
         asset,
         symbol,
         entryPrice,
@@ -823,7 +866,7 @@ async function handlePortfolioPlaceOrder(
 
     const savedTrade = await prisma.trade.create({
       data: {
-        userId: parsed.userId,
+        userId: clicker.id,
         positionId: savedPosition.id,
         action: "BUY",
         asset,
@@ -838,15 +881,14 @@ async function handlePortfolioPlaceOrder(
     });
 
     const actedAt = new Date();
-    await prisma.portfolioReport.update({
-      where: { id: parsed.reportId },
+    await prisma.portfolioReport.updateMany({
+      where: { id: parsed.reportId, userId: clicker.id, status: "acting" },
       data: {
         status: "acted",
         actedAt,
         actedTradeId: savedTrade.id
       }
     });
-
     const priceDisplay = Number.isFinite(entryPrice) ? entryPrice.toFixed(4) : "—";
     const dash = dashboardUrl();
     const successBlocks: unknown[] = [
@@ -893,7 +935,17 @@ async function handlePortfolioPlaceOrder(
       successBlocks
     );
   } catch (error) {
+    if (error instanceof SlackActionAuthError) {
+      console.warn("portfolio_place_order unauthorized:", error.message);
+      return;
+    }
     console.error("portfolio_place_order failed:", error);
+    if (reportIdForCatch) {
+      await prisma.portfolioReport.updateMany({
+        where: { id: reportIdForCatch, status: "acting" },
+        data: { status: "active" }
+      });
+    }
     const msg = "Something went wrong — please place the order manually from your dashboard.";
     if (reportIdForCatch) {
       await tryPortfolioSlackErrorUpdate(reportIdForCatch, payload, msg);
@@ -904,9 +956,11 @@ async function handlePortfolioPlaceOrder(
 async function handleSlackActionAsync(
   actionId: string,
   actionValue: ActionValue,
-  payloadChannel: { id?: string } | undefined
+  payload: SlackInteractionPayload
 ): Promise<void> {
-  const { positionId, userId } = actionValue;
+  const { positionId } = actionValue;
+  const clicker = await requireSlackClickerUser(payload);
+
   const position = await prisma.position.findUnique({
     where: { id: positionId },
     include: { user: true }
@@ -916,13 +970,15 @@ async function handleSlackActionAsync(
     throw new Error("Position not found.");
   }
 
+  assertResourceOwnedByClicker(clicker.id, position.userId, "Position");
+
   const userSlackUserId = position.user.slackUserId;
   if (!userSlackUserId) {
     throw new Error("No Slack user ID available for message update.");
   }
 
   const channel = await getSlackChannelId(
-    payloadChannel,
+    payload.channel,
     position.slackChannelId,
     userSlackUserId
   );
@@ -930,14 +986,23 @@ async function handleSlackActionAsync(
 
   switch (actionId) {
     case "hold_confirmed": {
-      await prisma.position.update({
-        where: { id: positionId },
+      const held = await prisma.position.updateMany({
+        where: {
+          id: positionId,
+          userId: clicker.id,
+          isOpen: true,
+          status: "pending_sell"
+        },
         data: {
           status: "open",
           pendingSellReason: null,
           lastMonitoredAt: new Date()
         }
       });
+      if (held.count !== 1) {
+        console.warn(`hold_confirmed: position ${positionId} not in pending_sell or already handled`);
+        return;
+      }
 
       if (channel && ts) {
         await updateSlackMessage(channel, ts, "Got it — continuing to monitor your position.");
@@ -948,7 +1013,7 @@ async function handleSlackActionAsync(
     case "confirm_sell":
     case "manual_sell_from_slack":
     case "confirm_switch": {
-      const sellOutcome = await executeSellFromSlack(positionId, userId);
+      const sellOutcome = await executeSellFromSlack(positionId, clicker.id);
       const pnlMessage =
         sellOutcome.profitLoss >= 0
           ? "Nice execution — position closed in profit."
@@ -1038,8 +1103,12 @@ export async function POST(request: Request) {
   setImmediate(() => {
     (async () => {
       try {
-        await handleSlackActionAsync(actionId, actionValue, payload.channel);
+        await handleSlackActionAsync(actionId, actionValue, payload);
       } catch (error) {
+        if (error instanceof SlackActionAuthError) {
+          console.warn("Slack action unauthorized:", error.message);
+          return;
+        }
         console.error("Slack action handler failed:", error);
         try {
           const position = await prisma.position.findUnique({

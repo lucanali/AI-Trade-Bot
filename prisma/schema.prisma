@@ -113,6 +113,7 @@ model PortfolioReport {
   assetsAnalysed   Json
   bestOpportunity  Json
   assetsSelected   Json
+  /// active: awaiting user action; acting: order in progress; acted: terminal
   status           String   @default("active")
   expiresAt        DateTime
   actedAt          DateTime?
