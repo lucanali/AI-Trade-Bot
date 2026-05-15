@@ -15,6 +15,11 @@ import {
   sendPortfolioNotification,
   sendSlackNotification
 } from "./slack";
+import {
+  claimPositionForSell,
+  recordSellAndClosePosition,
+  releaseSellClaim
+} from "./position-sell";
 
 /**
  * Parse a positive integer env var. Falls back to `fallback` if missing or invalid.
@@ -107,6 +112,8 @@ async function executeAutoSell(
     `Auto sell triggered for position ${position.id} asset ${position.asset} reason ${reason}`
   );
 
+  let sellRestoreStatus: string | null = null;
+
   try {
     const exchangeConnection = await prisma.exchangeConnection.findFirst({
       where: { userId: position.userId, isActive: true }
@@ -135,26 +142,8 @@ async function executeAutoSell(
       return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
     }
 
-    const freshPosition = await prisma.position.findUnique({
-      where: { id: position.id }
-    });
-    if (!freshPosition) {
-      console.log(`Position status changed before auto sell could execute — skipping ${position.id}`);
-      return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
-    }
-    if (reason === "CLAUDE_TIMEOUT") {
-      if (freshPosition.status !== "pending_sell") {
-        console.log(
-          `Position status changed before auto sell could execute — skipping ${position.id}`
-        );
-        return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
-      }
-    } else if (freshPosition.status !== "open") {
-      console.log(
-        `Position status changed before auto sell could execute — skipping ${position.id}`
-      );
-      return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
-    }
+    const allowedStatuses =
+      reason === "CLAUDE_TIMEOUT" ? (["pending_sell"] as const) : (["open"] as const);
 
     let ticker: { last?: number };
     try {
@@ -173,15 +162,31 @@ async function executeAutoSell(
       return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
     }
 
-    const maxLossPct = Number(freshPosition.maxLossPctUsed);
-    const profitTargetPct = Number(freshPosition.profitTargetPctUsed);
-    const currentValue = execPrice * freshPosition.quantity;
-    const currentProfitLoss = currentValue - freshPosition.amountSpent;
+    const claim = await claimPositionForSell({
+      positionId: position.id,
+      userId: position.userId,
+      allowedStatuses: [...allowedStatuses]
+    });
+    if (!claim.ok) {
+      console.log(`Position status changed before auto sell could execute — skipping ${position.id}`);
+      return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
+    }
+
+    const { position: claimedPosition, restoreStatus } = claim;
+    sellRestoreStatus = restoreStatus;
+
+    const maxLossPct = Number(claimedPosition.maxLossPctUsed);
+    const profitTargetPct = Number(claimedPosition.profitTargetPctUsed);
+    const currentValue = execPrice * claimedPosition.quantity;
+    const currentProfitLoss = currentValue - claimedPosition.amountSpent;
     const currentProfitLossPct =
-      freshPosition.amountSpent > 0 ? (currentProfitLoss / freshPosition.amountSpent) * 100 : 0;
+      claimedPosition.amountSpent > 0
+        ? (currentProfitLoss / claimedPosition.amountSpent) * 100
+        : 0;
 
     if (reason === "STOP_LOSS") {
       if (currentProfitLossPct > -maxLossPct) {
+        await releaseSellClaim(claimedPosition.id, restoreStatus);
         console.log(
           "Condition no longer met at execution time — skipping auto sell to prevent false trigger"
         );
@@ -189,6 +194,7 @@ async function executeAutoSell(
       }
     } else if (reason === "PROFIT_TARGET") {
       if (currentProfitLossPct < profitTargetPct) {
+        await releaseSellClaim(claimedPosition.id, restoreStatus);
         console.log(
           "Condition no longer met at execution time — skipping auto sell to prevent false trigger"
         );
@@ -196,22 +202,29 @@ async function executeAutoSell(
       }
     }
 
-    const qty = freshPosition.quantity;
+    const qty = claimedPosition.quantity;
     if (!(qty > 0)) {
+      await releaseSellClaim(claimedPosition.id, restoreStatus);
       console.log(`Quantity too small for auto sell ${qty}`);
       return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
     }
     const minQty = market.limits?.amount?.min;
     if (typeof minQty === "number" && minQty > 0 && qty < minQty) {
+      await releaseSellClaim(claimedPosition.id, restoreStatus);
       console.log(`Quantity too small for auto sell ${qty}`);
       return { success: false, finalRevenue: 0, profitLoss: 0, profitLossPct: 0, orderId: "" };
     }
 
+    const reasoning =
+      reason === "CLAUDE_TIMEOUT"
+        ? `Auto sell executed — no user response within ${PENDING_SELL_TIMEOUT_MINUTES} minutes of Claude sell recommendation.`
+        : `Auto sell executed — ${reason} — ${result.reasoning}`;
+
     const rawOrder = await exchange.createOrder(
-      freshPosition.symbol,
+      claimedPosition.symbol,
       "market",
       "sell",
-      freshPosition.quantity
+      claimedPosition.quantity
     );
     const order = rawOrder as {
       id?: string | number;
@@ -220,44 +233,15 @@ async function executeAutoSell(
       filled?: number;
     };
 
-    const finalRevenue = Number(order.cost ?? 0);
-    const profitLoss = finalRevenue - freshPosition.amountSpent;
-    const profitLossPct =
-      freshPosition.amountSpent > 0 ? (profitLoss / freshPosition.amountSpent) * 100 : 0;
-    const exitPrice = Number(order.average ?? 0);
-    const filledQty = Number(order.filled ?? freshPosition.quantity);
-    const reasoning =
-      reason === "CLAUDE_TIMEOUT"
-        ? `Auto sell executed — no user response within ${PENDING_SELL_TIMEOUT_MINUTES} minutes of Claude sell recommendation.`
-        : `Auto sell executed — ${reason} — ${result.reasoning}`;
-
-    await prisma.trade.create({
-      data: {
-        userId: freshPosition.userId,
-        positionId: freshPosition.id,
-        action: "SELL",
-        asset: freshPosition.asset,
-        symbol: freshPosition.symbol,
-        amountUsdt: finalRevenue,
-        price: exitPrice,
-        quantity: filledQty,
-        orderId: String(order.id ?? "N/A"),
-        reasoning,
-        confidence: 100
-      }
+    const sellOutcome = await recordSellAndClosePosition({
+      position: claimedPosition,
+      order,
+      reasoning
     });
-
-    await prisma.position.update({
-      where: { id: freshPosition.id },
-      data: {
-        isOpen: false,
-        status: "closed",
-        closedAt: new Date()
-      }
-    });
+    const { finalRevenue, profitLoss, profitLossPct, exitPrice } = sellOutcome;
 
     console.log(
-      `Auto sell completed for position ${freshPosition.id} ${finalRevenue} USDT received ${profitLossPct.toFixed(2)} percent`
+      `Auto sell completed for position ${claimedPosition.id} ${finalRevenue} USDT received ${profitLossPct.toFixed(2)} percent`
     );
 
     await sendAutoSellNotification(
@@ -283,13 +267,9 @@ async function executeAutoSell(
     const msg = error instanceof Error ? error.message : String(error);
     console.error(`Auto sell failed for position ${position.id}: ${msg}`);
     try {
-      await prisma.position.updateMany({
-        where: { id: position.id },
-        data:
-          reason === "CLAUDE_TIMEOUT"
-            ? { status: "pending_sell", isOpen: true }
-            : { status: "open", isOpen: true }
-      });
+      if (sellRestoreStatus) {
+        await releaseSellClaim(position.id, sellRestoreStatus);
+      }
     } catch (resetErr) {
       console.error(`Failed to reset position ${position.id} after auto sell error:`, resetErr);
     }

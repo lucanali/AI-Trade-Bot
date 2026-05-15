@@ -3,13 +3,12 @@ import { prisma } from "../../../lib/prisma";
 import { getAuthenticatedUserId } from "../../../lib/auth";
 import { decrypt } from "../../../lib/encryption";
 import { createBinanceExchange } from "../../../services/binance";
-
-type ExchangeOrder = {
-  id?: string | number;
-  cost?: number;
-  average?: number;
-  filled?: number;
-};
+import {
+  claimPositionForSell,
+  recordSellAndClosePosition,
+  releaseSellClaim,
+  type ExchangeSellOrder
+} from "../../../services/position-sell";
 
 function roundTo(value: number, digits: number): number {
   const factor = 10 ** digits;
@@ -31,24 +30,26 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "positionId is required" }, { status: 400 });
   }
 
-  const position = await prisma.position.findUnique({
-    where: { id: positionId }
+  const claim = await claimPositionForSell({
+    positionId,
+    userId,
+    allowedStatuses: ["open", "pending_sell"]
   });
 
-  if (!position) {
-    return NextResponse.json({ error: "position not found" }, { status: 404 });
-  }
-
-  if (position.userId !== userId) {
-    return NextResponse.json(
-      { error: "you do not have permission to sell this position" },
-      { status: 403 }
-    );
-  }
-
-  if (!position.isOpen) {
+  if (!claim.ok) {
+    if (claim.reason === "not_found") {
+      return NextResponse.json({ error: "position not found" }, { status: 404 });
+    }
+    if (claim.reason === "forbidden") {
+      return NextResponse.json(
+        { error: "you do not have permission to sell this position" },
+        { status: 403 }
+      );
+    }
     return NextResponse.json({ error: "this position is already closed" }, { status: 400 });
   }
+
+  const { position, restoreStatus } = claim;
 
   const exchangeConnection = await prisma.exchangeConnection.findFirst({
     where: {
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
   });
 
   if (!exchangeConnection) {
+    await releaseSellClaim(position.id, restoreStatus);
     return NextResponse.json(
       { error: "exchange connection not found, please reconnect your Binance account" },
       { status: 400 }
@@ -72,51 +74,26 @@ export async function POST(request: Request) {
     secret: decryptedApiSecret
   });
 
-  let order: ExchangeOrder;
+  let order: ExchangeSellOrder;
   try {
     await exchange.fetchTicker(position.symbol);
     const rawOrder = await exchange.createOrder(position.symbol, "market", "sell", position.quantity);
-    order = rawOrder as unknown as ExchangeOrder;
+    order = rawOrder as unknown as ExchangeSellOrder;
   } catch (error) {
     console.error("Manual sell order failed:", error);
+    await releaseSellClaim(position.id, restoreStatus);
     return NextResponse.json(
       { error: "failed to execute sell order on Binance" },
       { status: 500 }
     );
   }
 
-  const finalRevenue = Number(order.cost ?? 0);
-  const amountSpent = Number(position.amountSpent ?? 0);
-  const profitLoss = finalRevenue - amountSpent;
-  const profitLossPct = amountSpent > 0 ? (profitLoss / amountSpent) * 100 : 0;
-  const closedAt = new Date();
-  const exitPrice = Number(order.average ?? 0);
-  const filledQty = Number(order.filled ?? position.quantity);
-
-  await prisma.trade.create({
-    data: {
-      userId,
-      positionId: position.id,
-      action: "SELL",
-      asset: position.asset,
-      symbol: position.symbol,
-      amountUsdt: finalRevenue,
-      price: exitPrice,
-      quantity: filledQty,
-      orderId: String(order.id ?? "N/A"),
-      reasoning: "Manual sell executed by user",
-      confidence: 100
-    }
-  });
-
-  await prisma.position.update({
-    where: { id: position.id },
-    data: {
-      isOpen: false,
-      closedAt,
-      status: "closed"
-    }
-  });
+  const { finalRevenue, profitLoss, profitLossPct, exitPrice, filledQty, closedAt } =
+    await recordSellAndClosePosition({
+      position,
+      order,
+      reasoning: "Manual sell executed by user"
+    });
 
   return NextResponse.json(
     {

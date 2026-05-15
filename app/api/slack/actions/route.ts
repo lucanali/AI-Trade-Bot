@@ -12,6 +12,12 @@ import {
 } from "../../../../services/binance";
 import { getActiveQuoteMarkets, type ExchangeMarket } from "../../../../services/context-builder";
 import { runOpportunityScanCycle } from "../../../../services/scheduler";
+import {
+  claimPositionForSell,
+  recordSellAndClosePosition,
+  releaseSellClaim,
+  type ExchangeSellOrder
+} from "../../../../services/position-sell";
 
 type SlackInteractionPayload = {
   user?: { id?: string };
@@ -139,18 +145,26 @@ async function executeSellFromSlack(positionId: string, userId: string): Promise
   profitLossPct: number;
   filledQty: number;
 }> {
-  const position = await prisma.position.findUnique({ where: { id: positionId } });
-  if (!position || position.userId !== userId) {
-    throw new Error("Position not found or not owned by user.");
-  }
-  if (!position.isOpen) {
+  const claim = await claimPositionForSell({
+    positionId,
+    userId,
+    allowedStatuses: ["open", "pending_sell"]
+  });
+
+  if (!claim.ok) {
+    if (claim.reason === "not_found" || claim.reason === "forbidden") {
+      throw new Error("Position not found or not owned by user.");
+    }
     throw new Error("Position is already closed.");
   }
+
+  const { position, restoreStatus } = claim;
 
   const exchangeConnection = await prisma.exchangeConnection.findFirst({
     where: { userId, isActive: true }
   });
   if (!exchangeConnection) {
+    await releaseSellClaim(position.id, restoreStatus);
     throw new Error("No active exchange connection found.");
   }
 
@@ -159,46 +173,32 @@ async function executeSellFromSlack(positionId: string, userId: string): Promise
     secret: decrypt(exchangeConnection.encryptedApiSecret)
   });
 
-  const order = (await exchange.createOrder(
-    position.symbol,
-    "market",
-    "sell",
-    position.quantity
-  )) as { id?: string | number; cost?: number; average?: number; filled?: number };
+  let order: ExchangeSellOrder;
+  try {
+    order = (await exchange.createOrder(
+      position.symbol,
+      "market",
+      "sell",
+      position.quantity
+    )) as ExchangeSellOrder;
+  } catch (error) {
+    await releaseSellClaim(position.id, restoreStatus);
+    throw error;
+  }
 
-  const finalRevenue = Number(order.cost ?? 0);
-  const exitPrice = Number(order.average ?? 0);
-  const filledQty = Number(order.filled ?? position.quantity);
-  const profitLoss = finalRevenue - position.amountSpent;
-  const profitLossPct = position.amountSpent > 0 ? (profitLoss / position.amountSpent) * 100 : 0;
-  const closedAt = new Date();
-
-  await prisma.trade.create({
-    data: {
-      userId,
-      positionId: position.id,
-      action: "SELL",
-      asset: position.asset,
-      symbol: position.symbol,
-      amountUsdt: finalRevenue,
-      price: exitPrice,
-      quantity: filledQty,
-      orderId: String(order.id ?? "N/A"),
-      reasoning: "Sell executed from Slack action",
-      confidence: 100
-    }
+  const outcome = await recordSellAndClosePosition({
+    position,
+    order,
+    reasoning: "Sell executed from Slack action"
   });
 
-  await prisma.position.update({
-    where: { id: position.id },
-    data: {
-      isOpen: false,
-      status: "closed",
-      closedAt
-    }
-  });
-
-  return { exitPrice, finalRevenue, profitLoss, profitLossPct, filledQty };
+  return {
+    exitPrice: outcome.exitPrice,
+    finalRevenue: outcome.finalRevenue,
+    profitLoss: outcome.profitLoss,
+    profitLossPct: outcome.profitLossPct,
+    filledQty: outcome.filledQty
+  };
 }
 
 function dashboardUrl(): string | undefined {

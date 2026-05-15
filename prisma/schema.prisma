@@ -63,6 +63,7 @@ model Position {
   /// Position lifecycle state machine:
   /// open: initial state, actively monitored
   /// pending_sell: Slack sell recommendation sent, awaiting user response (monitoring skips)
+  /// selling: sell in progress (atomic claim before Binance order; prevents double-sell)
   /// closed: sell executed successfully, terminal state
   /// sell_declined: user tapped No, transitions back to open
   /// expired: no response in timeout window, transitions back to open
