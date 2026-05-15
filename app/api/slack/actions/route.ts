@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import crypto from "crypto";
 import { prisma } from "../../../../lib/prisma";
 import { decrypt } from "../../../../lib/encryption";
 import { slackClient } from "../../../../services/slack";
@@ -24,6 +23,7 @@ import {
   SlackActionAuthError,
   type SlackInteractionPayload
 } from "../../../../lib/slack-action-auth";
+import { verifySlackRequestSignature } from "../../../../lib/slack-signature";
 
 type PortfolioPlaceOrderPayload = {
   userId: string;
@@ -53,32 +53,6 @@ type ActionValue = {
   positionId: string;
   userId: string;
 };
-
-function safeEqual(a: string, b: string): boolean {
-  const aBuf = Buffer.from(a);
-  const bBuf = Buffer.from(b);
-  if (aBuf.length !== bBuf.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(aBuf, bBuf);
-}
-
-function verifySlackSignature(rawBody: string, timestamp: string, signature: string): boolean {
-  const signingSecret = process.env.SLACK_SIGNING_SECRET;
-  if (!signingSecret) {
-    console.warn("Missing SLACK_SIGNING_SECRET; rejecting Slack action request.");
-    return false;
-  }
-
-  const baseString = `v0:${timestamp}:${rawBody}`;
-  const digest = crypto
-    .createHmac("sha256", signingSecret)
-    .update(baseString)
-    .digest("hex");
-  const expectedSignature = `v0=${digest}`;
-
-  return safeEqual(expectedSignature, signature);
-}
 
 async function updateSlackMessage(channel: string, ts: string, text: string): Promise<void> {
   if (!slackClient) {
@@ -1046,7 +1020,17 @@ export async function POST(request: Request) {
   const payloadRaw = formData.get("payload");
   const rawBody = await request.text();
 
-  if (!signature || !timestamp || !verifySlackSignature(rawBody, timestamp, signature)) {
+  if (!signature || !timestamp) {
+    return NextResponse.json({ error: "invalid signature" }, { status: 403 });
+  }
+
+  const signatureCheck = verifySlackRequestSignature(rawBody, timestamp, signature);
+  if (!signatureCheck.ok) {
+    if (signatureCheck.reason === "replay") {
+      console.warn("Rejected replayed Slack action request.");
+    } else if (signatureCheck.reason === "stale_timestamp") {
+      console.warn("Rejected Slack action request with stale timestamp.");
+    }
     return NextResponse.json({ error: "invalid signature" }, { status: 403 });
   }
 
