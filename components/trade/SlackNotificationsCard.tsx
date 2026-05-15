@@ -188,6 +188,7 @@ export function SlackNotificationsCard({ logout }: Props) {
             <span style={{ display: "inline-block", fontSize: 10, fontWeight: 700, letterSpacing: "0.06em", padding: "2px 8px", borderRadius: 4, background: "rgba(78,222,163,0.12)", color: "var(--accent-green-on)", border: "1px solid rgba(78,222,163,0.25)" }}>CONNECTED</span>
             <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-primary)" }}>Notifications active</p>
             <p style={{ margin: "4px 0 0", fontSize: 11, color: "var(--text-muted)" }}>Channel {maskChannelId(slackChannelId)}</p>
+            <p style={{ margin: "4px 0 0", fontSize: 11, color: "var(--text-muted)" }}>Member {maskChannelId(slackUserId)}</p>
           </div>
           <button
             type="button"

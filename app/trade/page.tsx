@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -68,6 +68,20 @@ function extractSpendFromPrompt(prompt: string): { amount: number; quoteAsset: s
 }
 
 export default function TradePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[50vh] items-center justify-center text-sm text-zinc-400" aria-live="polite">
+          Loading trade desk…
+        </div>
+      }
+    >
+      <TradePageContent />
+    </Suspense>
+  );
+}
+
+function TradePageContent() {
   const { user, logout, token } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();

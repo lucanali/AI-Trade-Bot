@@ -58,6 +58,17 @@ Multiple users can sign up and run their own bot. Each user has their own Binanc
 
 ---
 
+## Docker
+
+```bash
+cp .env.example .env   # if you don't have .env yet — add your API keys
+docker compose up --build
+```
+
+Uses your existing `.env`. Compose sets `DATABASE_URL` to the `db` container automatically. App: [http://localhost:3000](http://localhost:3000).
+
+---
+
 ## Environment Variables
 
 ### Database
@@ -139,8 +150,7 @@ ENCRYPTION_KEY="0123456789abcdef0123456789abcdef"   # MUST be exactly 32 chars
 ANTHROPIC_API_KEY="sk-ant-api03-your-anthropic-key-here"
 ANTHROPIC_MODEL="claude-sonnet-4-6"
 
-# Binance network ("true" = Testnet, "false" = Mainnet). Per-user API key and secret
-# are submitted via the onboarding UI and stored encrypted — they are not env vars.
+# Binance network ("true" = Testnet, "false" = Mainnet)
 BINANCE_TESTNET="true"
 
 # External data APIs
