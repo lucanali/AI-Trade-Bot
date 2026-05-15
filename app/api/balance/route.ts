@@ -33,9 +33,6 @@ type BalanceExchange = {
 };
 
 const BALANCE_RETRY_DELAYS_MS = [250, 600];
-let cachedBalancePayload: BalanceResponsePayload | null = null;
-let cachedAt = 0;
-const CACHE_TTL_MS = 60_000;
 
 function toSafeNumber(value: number | undefined): number {
   return Number.isFinite(value) ? Number(value) : 0;
@@ -151,18 +148,10 @@ export async function POST(request: Request) {
       balances,
       defaultAsset
     };
-    cachedBalancePayload = payload;
-    cachedAt = Date.now();
     return NextResponse.json(payload);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("Balance API error:", error);
-    if (cachedBalancePayload && Date.now() - cachedAt < CACHE_TTL_MS) {
-      return NextResponse.json({
-        ...cachedBalancePayload,
-        stale: true
-      });
-    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
